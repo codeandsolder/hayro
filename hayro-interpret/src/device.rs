@@ -11,7 +11,7 @@ use kurbo::{BezPath, Rect, Shape};
 pub enum ContentKind {
     /// Concatenated page content streams.
     Page,
-    /// Form XObject or appearance stream.
+    /// Form `XObject` or appearance stream.
     Form,
     /// Annotation invocation.
     Annotation,
