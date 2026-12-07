@@ -44,7 +44,7 @@ pub(crate) fn decode(
         return None;
     }
     let bpc = if params.is_indexed {
-        params.bpc.unwrap_or(image.original_bit_depth())
+        image.original_bit_depth()
     } else {
         8
     };
