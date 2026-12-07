@@ -296,7 +296,8 @@ impl<'a> Page<'a> {
                     if !append(0, stream, false) {
                         return None;
                     }
-                } else if let Some(array) = self.inner.get::<Array<'_>>(CONTENTS) {
+                } else {
+                    let array = self.inner.get::<Array<'_>>(CONTENTS)?;
                     for (index, item) in array.raw_iter().enumerate() {
                         if let Some(stream) = item
                             .resolve(&self.ctx)
@@ -305,8 +306,6 @@ impl<'a> Page<'a> {
                             append(index, stream, true);
                         }
                     }
-                } else {
-                    return None;
                 }
                 Some(PageContent {
                     bytes: bytes.into_boxed_slice(),
