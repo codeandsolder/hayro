@@ -41,7 +41,9 @@ The rendered pages are compared against reference images, which are not checked 
 
 Fork-owned reference images use `fork:<hash>` in `references.lock` and are stored as `<hash>.png` assets in the [fork's reference release](https://github.com/codeandsolder/hayro/releases/tag/render-references). The source is explicit; a missing fork asset is an error, not a fallback to an unrelated image. Downloaded and cached images are verified against their decoded RGBA content hash. Publish reviewed assets before changing the lockfile. Never overwrite an existing content-addressed asset. Upstream entries remain ordinary hashes.
 
-The reference images are rendered on macOS. Since other platforms round slightly differently in a few places, the tests accept deviations of up to 3 per color channel. Some tests deviate by more than that on some pages, in which case `"max_diff_pixels": <n>` in their manifest entry allows up to `n` pixels per page to deviate further.
+Upstream reference images are rendered on macOS; the fork validates the complete suite on Linux. Fork references may capture a reviewed platform-specific result. Since other platforms round slightly differently in a few places, the tests accept deviations of up to 3 per color channel. Some tests deviate by more than that on some pages, in which case `"max_diff_pixels": <n>` in their manifest entry allows up to `n` pixels per page to deviate further.
+
+The truncated JPEG in `corpus_0942791` uses the independently reviewed Linux tolerant-decode reference (the prior macOS asset remains immutable). The two-component, horizontally subsampled `stream_jpx_raw_device_n` reference was recovered after the upstream asset disappeared; OpenJPEG component samples and independent Little CMS conversion agreed with the output.
 
 If a page differs from its reference image or doesn't have one yet, the test fails, and the test runner writes a report to `report.html`. It lists every affected page and lets you compare it with its reference side by side, as a diff overlay or by flipping between the two.
 

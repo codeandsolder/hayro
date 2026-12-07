@@ -14,6 +14,7 @@ use crate::sync::{FxHashSet, OnceLock};
 use crate::transform::Transform;
 use crate::util::FloatExt;
 use crate::xref::XRef;
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::{Deref, Range};
@@ -190,7 +191,7 @@ pub struct PageContentSegment {
 }
 
 struct PageContent {
-    bytes: Vec<u8>,
+    bytes: Box<[u8]>,
     segments: Vec<PageContentSegment>,
 }
 
@@ -261,7 +262,7 @@ impl<'a> Page<'a> {
 
     /// Return the decoded content stream of the page.
     pub fn page_stream(&self) -> Option<&[u8]> {
-        self.page_content().map(|content| content.bytes.as_slice())
+        self.page_content().map(|content| content.bytes.as_ref())
     }
 
     /// Map concatenated content offsets back to decoded stream objects.
@@ -307,7 +308,10 @@ impl<'a> Page<'a> {
                 } else {
                     return None;
                 }
-                Some(PageContent { bytes, segments })
+                Some(PageContent {
+                    bytes: bytes.into_boxed_slice(),
+                    segments,
+                })
             })
             .as_ref()
     }

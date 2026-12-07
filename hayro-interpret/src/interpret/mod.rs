@@ -446,7 +446,7 @@ pub(crate) fn interpret_with_page_path<'a>(
                 context.fill_paint_mut().pattern = n.1.and_then(|name| {
                     resources
                         .get_pattern(name)
-                        .and_then(|d| Pattern::new(d, context))
+                        .and_then(|d| Pattern::new(d, context, context.fill_paint()))
                 });
             }
             TypedInstruction::StrokeColorNamed(n) => {
@@ -454,7 +454,7 @@ pub(crate) fn interpret_with_page_path<'a>(
                 context.stroke_paint_mut().pattern = n.1.and_then(|name| {
                     resources
                         .get_pattern(name)
-                        .and_then(|d| Pattern::new(d, context))
+                        .and_then(|d| Pattern::new(d, context, context.stroke_paint()))
                 });
             }
             TypedInstruction::BeginMarkedContentWithProperties(bdc) => {
