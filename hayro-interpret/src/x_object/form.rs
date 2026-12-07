@@ -79,10 +79,13 @@ impl<'a> FormXObject<'a> {
             return;
         }
 
-        device.begin_content(ContentSource {
-            kind: ContentKind::Form,
-            object: self.dict.obj_id(),
-        });
+        device.begin_content(
+            ContentSource {
+                kind: ContentKind::Form,
+                object: self.dict.obj_id(),
+            },
+            Some(self.decoded.as_ref()),
+        );
         let iter = TypedIter::new(self.decoded.as_ref());
 
         context.path_mut().truncate(0);

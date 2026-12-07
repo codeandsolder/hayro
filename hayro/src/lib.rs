@@ -154,7 +154,7 @@ impl<'r> Renderer<'r> {
 }
 
 impl<'a, 'r> Device<'a> for Renderer<'r> {
-    fn begin_content(&mut self, source: ContentSource) {
+    fn begin_content(&mut self, source: ContentSource, _: Option<&[u8]>) {
         if let Some((trace, _)) = &mut self.filter {
             trace.begin(source);
         }

@@ -121,8 +121,9 @@ impl ContentTrace {
 
 /// A trait for a device that can be used to process PDF drawing instructions.
 pub trait Device<'a> {
-    /// Enter an interpreted content invocation.
-    fn begin_content(&mut self, _source: ContentSource) {}
+    /// Enter an interpreted content invocation, with its exact decoded stream
+    /// bytes where applicable. Annotation containers have no stream of their own.
+    fn begin_content(&mut self, _source: ContentSource, _decoded: Option<&[u8]>) {}
     /// Record the instruction about to execute.
     fn content_operator(&mut self, _location: OperatorLocation) {}
     /// Leave the current content invocation.
