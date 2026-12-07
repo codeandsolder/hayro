@@ -127,7 +127,7 @@ raster/corpus/0899694_p8.png fork:030e0a04e8b7921f02dce4ea6a8e3bb5
 raster/corpus/0899694_p9.png 1f46ef78f8f8c6263e3d24554fcc7ce0
 raster/corpus/0917011.png 6e577c834d4a251ba3f0767fc786a2a0
 raster/corpus/0938098.png 61c6d52e403e98905e450994a2b8e25c
-raster/corpus/0942791.png fork:9e46a5518b2409f885c8491eea4e9b57
+raster/corpus/0942791.png fork:4ab2ad5a5f9bf233ff625ca482eabc4c
 raster/custom/InlineAbbreviations.png 772175b6cf9e46d128c98eb910418f18
 raster/custom/OverlappingGlyphClipping.png 241d5c9bc27b93832bd42d1901b86e2c
 raster/custom/TextClippingModeChanges.png a8d0a91518ee88b3a71b2c99203f8d30
@@ -506,7 +506,7 @@ raster/custom/stream_jpx_3.png 9e379f65eb6db2fdc914637ee900de3a
 raster/custom/stream_jpx_5.png 587280883afe13e27e393b3389bf798c
 raster/custom/stream_jpx_6.png 3235ab689c42791e6254e82ebcf03600
 raster/custom/stream_jpx_indexed_bpc.png 4a77cea00a60613838c040ff462dad09
-raster/custom/stream_jpx_raw_device_n.png 14e2e92cd0c2975e5415abebb94925e4
+raster/custom/stream_jpx_raw_device_n.png fork:11e8ac7b2b6d1c9ca776c504ce9f6096
 raster/custom/stream_jpx_raw_subsampled_rgb.png d035aea087b6a26c8f35060b9b7b2e0d
 raster/custom/stroke_hairline_large_ctm.png 63d6d35856a1379666c4c0caa1699160
 raster/custom/stroke_properties.png 4ace2e438b3a97d8e13aa5456d1586d0
