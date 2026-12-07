@@ -2,7 +2,7 @@ use crate::FillRule;
 use crate::color::ColorSpace;
 use crate::context::Context;
 use crate::convert::{convert_line_cap, convert_line_join};
-use crate::device::Device;
+use crate::device::{ContentKind, ContentSource, Device, OperatorLocation};
 use crate::interpret::path::{
     close_path, end_path, fill_path, fill_path_impl, fill_stroke_path, stroke_path,
 };
@@ -103,6 +103,13 @@ pub fn interpret_page<'a>(
     let render_content = context.settings.render_content;
 
     if render_content.contains(RenderContent::PAGE) {
+        device.begin_content(
+            ContentSource {
+                kind: ContentKind::Page,
+                object: page.raw().obj_id(),
+            },
+            page.page_stream(),
+        );
         interpret_with_page_path(
             page.typed_operations(),
             resources,
@@ -110,13 +117,22 @@ pub fn interpret_page<'a>(
             device,
             Some(&mut SmallVec::new()),
         );
+        device.end_content();
     }
 
     if render_content.contains(RenderContent::ANNOTATIONS)
         && let Some(annot_arr) = page.raw().get::<Array<'_>>(ANNOTS)
     {
         for annot in annot_arr.iter::<Dict<'_>>() {
+            device.begin_content(
+                ContentSource {
+                    kind: ContentKind::Annotation,
+                    object: annot.obj_id(),
+                },
+                None,
+            );
             interpret_annotation(&annot, resources, context, device);
+            device.end_content();
         }
     }
 }
@@ -206,7 +222,13 @@ pub(crate) fn interpret_with_page_path<'a>(
 
     context.save_state();
 
-    while let Some(op) = ops.next() {
+    let mut operator_index = 0;
+    while let Some((op, span)) = ops.next_located() {
+        device.content_operator(OperatorLocation {
+            index: operator_index,
+            span,
+        });
+        operator_index += 1;
         match op {
             TypedInstruction::SaveState(_) => context.save_state(),
             TypedInstruction::StrokeColorDeviceRgb(s) => {
@@ -649,9 +671,10 @@ pub(crate) fn interpret_with_page_path<'a>(
 
                 let transfer_function = context.compositing().transfer_function.clone();
 
-                if let Some(mut shading) = resources.get_shading(s.0).and_then(|o| {
+                if let Some((mut shading, source)) = resources.get_shading(s.0).and_then(|o| {
                     let (dict, stream) = dict_or_stream(&o)?;
                     Shading::new(dict, stream, &context.interpreter_cache.object_cache)
+                        .map(|shading| (shading, dict.obj_id()))
                 }) {
                     shading.background = None;
 
@@ -666,6 +689,7 @@ pub(crate) fn interpret_with_page_path<'a>(
                     context.push_root_transform();
                     let paint = context.fill_paint_mut();
                     paint.pattern = Some(Pattern::Shading(ShadingPattern {
+                        source,
                         shading: Arc::new(shading),
                         matrix: Affine::IDENTITY,
                         opacity: 1.0,

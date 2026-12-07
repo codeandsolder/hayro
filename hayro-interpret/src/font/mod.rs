@@ -71,12 +71,18 @@ impl<'a> Deref for PositionedGlyph<'a> {
 pub struct GlyphRun<'run, 'a> {
     pub(crate) glyphs: &'run [PositionedGlyph<'a>],
     pub(crate) writing_mode: WritingMode,
+    pub(crate) font_object: Option<hayro_syntax::object::ObjectIdentifier>,
 }
 
 impl<'run, 'a> GlyphRun<'run, 'a> {
     /// Return the glyphs in the run.
     pub fn glyphs(&self) -> &'run [PositionedGlyph<'a>] {
         self.glyphs
+    }
+
+    /// Return the indirect font dictionary used to produce this run, if present.
+    pub fn font_object(&self) -> Option<hayro_syntax::object::ObjectIdentifier> {
+        self.font_object
     }
 
     /// Return the writing mode of the font the run was shown with.

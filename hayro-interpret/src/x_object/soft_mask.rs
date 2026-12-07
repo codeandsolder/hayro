@@ -30,6 +30,7 @@ pub enum MaskType {
 
 struct Repr<'a> {
     dict_key: u128,
+    object: Option<hayro_syntax::object::ObjectIdentifier>,
     parent_resources_key: Option<u128>,
     group: FormXObject<'a>,
     mask_type: MaskType,
@@ -78,6 +79,15 @@ impl CacheKey for SoftMask<'_> {
 }
 
 impl<'a> SoftMask<'a> {
+    /// Indirect soft-mask dictionary, when present.
+    pub fn object_id(&self) -> Option<hayro_syntax::object::ObjectIdentifier> {
+        self.0.object
+    }
+    /// Transparency group stream backing this mask.
+    pub fn group_object_id(&self) -> Option<hayro_syntax::object::ObjectIdentifier> {
+        self.0.group.dict.obj_id()
+    }
+
     pub(crate) fn new(
         dict: &Dict<'a>,
         context: &Context<'a>,
@@ -117,6 +127,7 @@ impl<'a> SoftMask<'a> {
 
         Some(Self(Rc::new(Repr {
             dict_key: dict.cache_key(),
+            object: dict.obj_id(),
             parent_resources_key,
             group,
             mask_type,

@@ -33,7 +33,6 @@ This crate has two default features:
 
 use fearless_simd::Level;
 use glyph_cache::GlyphCache;
-use hayro_interpret::Device;
 use hayro_interpret::FillRule;
 use hayro_interpret::InterpreterCache;
 use hayro_interpret::InterpreterSettings;
@@ -43,6 +42,7 @@ use hayro_interpret::hayro_syntax::page::Page;
 use hayro_interpret::util::{RectExt, TransformExt};
 use hayro_interpret::{BlendMode, Context, DrawMode, DrawProps, ImageDrawProps, SoftMask};
 use hayro_interpret::{ClipPath, interpret_page};
+use hayro_interpret::{ContentSource, ContentTrace, Device, OperatorLocation, PaintAddress};
 use kurbo::{Affine, BezPath, Rect};
 use pic_scale::Scaler;
 use rustc_hash::FxHashMap;
@@ -105,6 +105,7 @@ pub(crate) struct Renderer<'a> {
     pub(crate) inside_pattern: bool,
     pub(crate) soft_mask_cache: FxHashMap<u128, Mask>,
     pub(crate) in_type3_glyph: bool,
+    filter: Option<(ContentTrace, PaintAddress)>,
 }
 
 impl<'r> Renderer<'r> {
@@ -115,7 +116,14 @@ impl<'r> Renderer<'r> {
             inside_pattern: false,
             soft_mask_cache: FxHashMap::default(),
             in_type3_glyph: false,
+            filter: None,
         }
+    }
+
+    fn omit_paint(&mut self) -> bool {
+        self.filter
+            .as_mut()
+            .is_some_and(|(trace, omitted)| trace.paint() == *omitted)
     }
 
     fn misses_target(&self, bbox: Rect) -> bool {
@@ -146,8 +154,25 @@ impl<'r> Renderer<'r> {
 }
 
 impl<'a, 'r> Device<'a> for Renderer<'r> {
+    fn begin_content(&mut self, source: ContentSource, _: Option<&[u8]>) {
+        if let Some((trace, _)) = &mut self.filter {
+            trace.begin(source);
+        }
+    }
+    fn content_operator(&mut self, location: OperatorLocation) {
+        if let Some((trace, _)) = &mut self.filter {
+            trace.operator(location);
+        }
+    }
+    fn end_content(&mut self) {
+        if let Some((trace, _)) = &mut self.filter {
+            trace.end();
+        }
+    }
     fn draw_image(&mut self, image: hayro_interpret::Image<'a, '_>, props: ImageDrawProps<'a>) {
-        Self::draw_pdf_image(self, image, props);
+        if !self.omit_paint() {
+            Self::draw_pdf_image(self, image, props);
+        }
     }
 
     fn push_clip_path(&mut self, clip_path: &ClipPath) {
@@ -178,11 +203,15 @@ impl<'a, 'r> Device<'a> for Renderer<'r> {
     }
 
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, draw_mode: &DrawMode) {
-        Self::draw_path(self, path, props, draw_mode);
+        if !self.omit_paint() {
+            Self::draw_path(self, path, props, draw_mode);
+        }
     }
 
     fn draw_rect(&mut self, rect: &Rect, props: DrawProps<'a>, draw_mode: &DrawMode) {
-        Self::draw_rect(self, rect, props, draw_mode);
+        if !self.omit_paint() {
+            Self::draw_rect(self, rect, props, draw_mode);
+        }
     }
 
     fn draw_glyph_run(
@@ -191,7 +220,9 @@ impl<'a, 'r> Device<'a> for Renderer<'r> {
         props: DrawProps<'a>,
         draw_mode: &DrawMode,
     ) {
-        Self::draw_glyph_run(self, glyph_run, props, draw_mode);
+        if !self.omit_paint() {
+            Self::draw_glyph_run(self, glyph_run, props, draw_mode);
+        }
     }
 }
 
@@ -310,6 +341,29 @@ pub fn render_into<'a>(
     ctx: &mut RenderContext,
     transform: Affine,
 ) {
+    render_into_filtered(
+        page,
+        cache,
+        interpreter_settings,
+        render_settings,
+        ctx,
+        transform,
+        None,
+    );
+}
+
+/// Render a page while omitting one addressed paint callback. Graphics state,
+/// clips and transparency groups are still interpreted normally. This allows
+/// callers to measure the contribution of a paint to the composited output.
+pub fn render_into_filtered<'a>(
+    page: &'a Page<'a>,
+    cache: &RenderCache<'a>,
+    interpreter_settings: &InterpreterSettings,
+    render_settings: &RenderSettings,
+    ctx: &mut RenderContext,
+    transform: Affine,
+    omit: Option<&PaintAddress>,
+) {
     let target = Rect::new(0.0, 0.0, ctx.width() as f64, ctx.height() as f64);
     let mut state = Context::new(
         transform,
@@ -325,6 +379,7 @@ pub fn render_into<'a>(
 
     let global = GlobalState::new(cache, render_settings);
     let mut device = Renderer::new(ctx, &global);
+    device.filter = omit.map(|address| (ContentTrace::default(), address.clone()));
     let crop_box = page.intersected_crop_box().to_kurbo();
     let [a, b, c, d, _, _] = transform.as_coeffs();
     let axis_aligned = (b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0);

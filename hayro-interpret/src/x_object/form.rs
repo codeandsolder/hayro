@@ -1,6 +1,6 @@
 use super::xobject_oc;
 use crate::context::Context;
-use crate::device::Device;
+use crate::device::{ContentKind, ContentSource, Device};
 use crate::interpret::interpret_with_page_path;
 use crate::{ClipPath, FillRule};
 use hayro_syntax::content::TypedIter;
@@ -79,6 +79,13 @@ impl<'a> FormXObject<'a> {
             return;
         }
 
+        device.begin_content(
+            ContentSource {
+                kind: ContentKind::Form,
+                object: self.dict.obj_id(),
+            },
+            Some(self.decoded.as_ref()),
+        );
         let iter = TypedIter::new(self.decoded.as_ref());
 
         context.path_mut().truncate(0);
@@ -133,5 +140,6 @@ impl<'a> FormXObject<'a> {
         }
 
         context.end_nested_interpretation();
+        device.end_content();
     }
 }

@@ -390,7 +390,7 @@ impl<'a> Context<'a> {
         );
 
         if let Some(resolved) = resolved {
-            Some(TextStateFont::Font(resolved))
+            Some(TextStateFont::Font(resolved, font_dict.obj_id()))
         } else {
             (self.settings.warning_sink)(InterpreterWarning::UnsupportedFont);
 

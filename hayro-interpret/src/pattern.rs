@@ -3,7 +3,7 @@
 use crate::cache::Cache;
 use crate::color::{Color, ColorSpace};
 use crate::context::{Context, InterpreterCache};
-use crate::device::Device;
+use crate::device::{ContentKind, ContentSource, Device, OperatorLocation};
 use crate::font::GlyphRun;
 use crate::interpret::state::{ActiveTransferFunction, PaintState, State};
 use crate::shading::Shading;
@@ -34,6 +34,14 @@ pub enum Pattern<'a> {
 }
 
 impl<'a> Pattern<'a> {
+    /// Indirect pattern or shading resource used by the paint.
+    pub fn object_id(&self) -> Option<hayro_syntax::object::ObjectIdentifier> {
+        match self {
+            Self::Shading(p) => p.source,
+            Self::Tiling(p) => p.stream.dict().obj_id(),
+        }
+    }
+
     pub(crate) fn new(
         object: Object<'a>,
         ctx: &Context<'a>,
@@ -88,6 +96,8 @@ impl CacheKey for Pattern<'_> {
 /// A shading pattern.
 #[derive(Clone, Debug)]
 pub struct ShadingPattern {
+    /// Source dictionary of the pattern or direct shading resource.
+    pub source: Option<hayro_syntax::object::ObjectIdentifier>,
     /// The underlying shading of the pattern.
     pub shading: Arc<Shading>,
     /// A transformation matrix to apply prior to rendering.
@@ -111,6 +121,7 @@ impl ShadingPattern {
             .unwrap_or_default();
 
         Some(Self {
+            source: dict.obj_id(),
             shading: Arc::new(shading),
             opacity: 1.0,
             matrix,
@@ -225,6 +236,13 @@ impl<'a> TilingPattern<'a> {
         let decoded = self.stream.decoded_data().ok()?;
         let iter = TypedIter::new(decoded.as_ref());
 
+        device.begin_content(
+            ContentSource {
+                kind: ContentKind::Pattern,
+                object: self.stream.dict().obj_id(),
+            },
+            Some(decoded.as_ref()),
+        );
         let clip_path = ClipPath {
             path: initial_transform * self.bbox.to_path(0.1),
             fill: FillRule::NonZero,
@@ -240,6 +258,7 @@ impl<'a> TilingPattern<'a> {
         }
 
         device.pop_clip();
+        device.end_content();
 
         Some(())
     }
@@ -273,6 +292,18 @@ impl<'a, 'b, T: Device<'a>> StencilPatternDevice<'a, 'b, T> {
 
 // Only filling, stroking of paths and stencil masks are allowed.
 impl<'a, T: Device<'a>> Device<'a> for StencilPatternDevice<'a, '_, T> {
+    fn begin_content(&mut self, source: ContentSource, decoded: Option<&[u8]>) {
+        self.inner.begin_content(source, decoded);
+    }
+
+    fn content_operator(&mut self, location: OperatorLocation) {
+        self.inner.content_operator(location);
+    }
+
+    fn end_content(&mut self) {
+        self.inner.end_content();
+    }
+
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, draw_mode: &DrawMode) {
         let props = DrawProps {
             paint: self.paint.clone(),
