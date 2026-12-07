@@ -34,7 +34,7 @@ pub(crate) fn append_text_string<'a>(
 
     let bytes = text.as_bytes();
 
-    let show_glyphs = matches!(font, TextStateFont::Font(_))
+    let show_glyphs = matches!(font, TextStateFont::Font(..))
         || (matches!(font, TextStateFont::Fallback(_)) && bytes.is_ascii());
 
     let mut cur_idx = 0;
@@ -88,6 +88,10 @@ pub(crate) fn show_glyph_run<'a>(ctx: &mut Context<'a>, device: &mut impl Device
         let run = GlyphRun {
             glyphs: &ctx.glyph_scratch,
             writing_mode,
+            font_object: match ctx.text_state().font.as_ref() {
+                Some(TextStateFont::Font(_, id)) => *id,
+                _ => None,
+            },
         };
 
         let clip_path = if matches!(

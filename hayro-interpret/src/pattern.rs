@@ -3,7 +3,7 @@
 use crate::cache::Cache;
 use crate::color::{Color, ColorSpace};
 use crate::context::{Context, InterpreterCache};
-use crate::device::Device;
+use crate::device::{ContentKind, ContentSource, Device, OperatorLocation};
 use crate::font::GlyphRun;
 use crate::interpret::state::{ActiveTransferFunction, State};
 use crate::shading::Shading;
@@ -232,6 +232,10 @@ impl<'a> TilingPattern<'a> {
         let decoded = self.stream.decoded_data().ok()?;
         let iter = TypedIter::new(decoded.as_ref());
 
+        device.begin_content(ContentSource {
+            kind: ContentKind::Pattern,
+            object: self.stream.dict().obj_id(),
+        });
         let clip_path = ClipPath {
             path: initial_transform * self.bbox.to_path(0.1),
             fill: FillRule::NonZero,
@@ -252,6 +256,7 @@ impl<'a> TilingPattern<'a> {
         }
 
         device.pop_clip();
+        device.end_content();
 
         Some(())
     }
@@ -291,6 +296,18 @@ impl<'a, 'b, T: Device<'a>> StencilPatternDevice<'a, 'b, T> {
 
 // Only filling, stroking of paths and stencil masks are allowed.
 impl<'a, T: Device<'a>> Device<'a> for StencilPatternDevice<'a, '_, T> {
+    fn begin_content(&mut self, source: ContentSource) {
+        self.inner.begin_content(source);
+    }
+
+    fn content_operator(&mut self, location: OperatorLocation) {
+        self.inner.content_operator(location);
+    }
+
+    fn end_content(&mut self) {
+        self.inner.end_content();
+    }
+
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, draw_mode: &DrawMode) {
         let props = DrawProps {
             paint: self.paint.clone(),

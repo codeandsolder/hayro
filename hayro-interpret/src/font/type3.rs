@@ -1,5 +1,5 @@
 use crate::context::Context;
-use crate::device::Device;
+use crate::device::{ContentKind, ContentSource, Device, OperatorLocation};
 use crate::font::{GlyphRun, Type3Glyph, UNITS_PER_EM};
 use crate::interpret::state::TextState;
 use crate::x_object::soft_mask::SoftMask;
@@ -70,12 +70,17 @@ pub(crate) fn render_glyph<'a>(
         .map(Resources::new);
     let resources = resources.as_ref().unwrap_or(&glyph.parent_resources);
 
+    device.begin_content(ContentSource {
+        kind: ContentKind::Type3,
+        object: program.dict().obj_id(),
+    });
     if is_shape_glyph {
         let mut device = Type3ShapeGlyphDevice::new(device, paint.clone());
         interpret(iter, resources, &mut context, &mut device);
     } else {
         interpret(iter, resources, &mut context, device);
     }
+    device.end_content();
 
     Some(())
 }
@@ -96,6 +101,18 @@ impl<'a, 'b, T: Device<'a>> Type3ShapeGlyphDevice<'a, 'b, T> {
 
 // Only filling, stroking of paths and stencil masks are allowed.
 impl<'a, T: Device<'a>> Device<'a> for Type3ShapeGlyphDevice<'a, '_, T> {
+    fn begin_content(&mut self, source: ContentSource) {
+        self.inner.begin_content(source);
+    }
+
+    fn content_operator(&mut self, location: OperatorLocation) {
+        self.inner.content_operator(location);
+    }
+
+    fn end_content(&mut self) {
+        self.inner.end_content();
+    }
+
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, draw_mode: &DrawMode) {
         let props = DrawProps {
             paint: self.paint.clone(),

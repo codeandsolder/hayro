@@ -98,7 +98,7 @@ impl<'a> State<'a> {
 
 #[derive(Clone, Debug)]
 pub(crate) enum TextStateFont<'a> {
-    Font(Font<'a>),
+    Font(Font<'a>, Option<hayro_syntax::object::ObjectIdentifier>),
     Fallback(Font<'a>),
 }
 
@@ -107,7 +107,7 @@ impl<'a> Deref for TextStateFont<'a> {
 
     fn deref(&self) -> &Self::Target {
         match self {
-            TextStateFont::Font(f) => f,
+            TextStateFont::Font(f, _) => f,
             TextStateFont::Fallback(f) => f,
         }
     }

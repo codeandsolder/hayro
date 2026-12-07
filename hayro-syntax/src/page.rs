@@ -8,7 +8,7 @@ use crate::object::Rect;
 use crate::object::Stream;
 use crate::object::array::ArrayIter;
 use crate::object::dict::keys::*;
-use crate::object::{MaybeRef, Object};
+use crate::object::{MaybeRef, Object, ObjectIdentifier};
 use crate::reader::ReaderContext;
 use crate::sync::{FxHashSet, OnceLock};
 use crate::transform::Transform;
@@ -16,7 +16,7 @@ use crate::util::FloatExt;
 use crate::xref::XRef;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::ops::Deref;
+use core::ops::{Deref, Range};
 
 #[derive(Debug, Clone)]
 struct PagesContext<'a> {
@@ -178,13 +178,29 @@ pub enum Rotation {
     FlippedHorizontal,
 }
 
+/// Origin of a range in the concatenated decoded page content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageContentSegment {
+    /// Indirect content stream object, if present.
+    pub object: Option<ObjectIdentifier>,
+    /// Index in the original Contents array (zero for a single stream).
+    pub index: usize,
+    /// Byte range in the concatenated decoded page stream.
+    pub range: Range<usize>,
+}
+
+struct PageContent {
+    bytes: Vec<u8>,
+    segments: Vec<PageContentSegment>,
+}
+
 /// A PDF page.
 pub struct Page<'a> {
     inner: Dict<'a>,
     media_box: Rect,
     crop_box: Rect,
     rotation: Rotation,
-    page_streams: OnceLock<Option<Vec<u8>>>,
+    page_streams: OnceLock<Option<PageContent>>,
     resources: Resources<'a>,
     ctx: ReaderContext<'a>,
 }
@@ -245,36 +261,55 @@ impl<'a> Page<'a> {
 
     /// Return the decoded content stream of the page.
     pub fn page_stream(&self) -> Option<&[u8]> {
-        let convert_single = |s: Stream<'_>| {
-            let data = s.decoded_data().ok()?;
-            Some(data.into_owned())
-        };
+        self.page_content().map(|content| content.bytes.as_slice())
+    }
 
+    /// Map concatenated content offsets back to decoded stream objects.
+    pub fn page_content_segments(&self) -> &[PageContentSegment] {
+        self.page_content()
+            .map_or(&[], |content| content.segments.as_slice())
+    }
+
+    fn page_content(&self) -> Option<&PageContent> {
         self.page_streams
             .get_or_init(|| {
-                if let Some(stream) = self.inner.get::<Stream<'_>>(CONTENTS) {
-                    convert_single(stream)
-                } else if let Some(array) = self.inner.get::<Array<'_>>(CONTENTS) {
-                    let streams = array
-                        .raw_iter()
-                        .filter_map(|item| item.resolve(&self.ctx)?.into_stream())
-                        .flat_map(convert_single);
-
-                    let mut collected = vec![];
-
-                    for stream in streams {
-                        collected.extend(stream);
-                        // Streams must have at least one whitespace in-between.
-                        collected.push(b' ');
+                let mut bytes = Vec::new();
+                let mut segments = Vec::new();
+                let mut append = |index, stream: Stream<'_>, separator| {
+                    let Ok(data) = stream.decoded_data() else {
+                        return false;
+                    };
+                    let start = bytes.len();
+                    bytes.extend_from_slice(data.as_ref());
+                    segments.push(PageContentSegment {
+                        object: stream.dict().obj_id(),
+                        index,
+                        range: start..bytes.len(),
+                    });
+                    if separator {
+                        bytes.push(b' ');
                     }
-
-                    Some(collected)
+                    true
+                };
+                if let Some(stream) = self.inner.get::<Stream<'_>>(CONTENTS) {
+                    if !append(0, stream, false) {
+                        return None;
+                    }
+                } else if let Some(array) = self.inner.get::<Array<'_>>(CONTENTS) {
+                    for (index, item) in array.raw_iter().enumerate() {
+                        if let Some(stream) = item
+                            .resolve(&self.ctx)
+                            .and_then(|object| object.into_stream())
+                        {
+                            append(index, stream, true);
+                        }
+                    }
                 } else {
-                    None
+                    return None;
                 }
+                Some(PageContent { bytes, segments })
             })
             .as_ref()
-            .map(|d| d.as_slice())
     }
 
     /// Get the resources of the page.

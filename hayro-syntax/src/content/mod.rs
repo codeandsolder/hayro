@@ -382,9 +382,15 @@ impl<'a> TypedIter<'a> {
     /// Return the next typed instruction.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<TypedInstruction<'_, 'a>> {
+        self.next_located().map(|(op, _)| op)
+    }
+
+    /// Return the next instruction and its decoded byte range, including operands.
+    pub fn next_located(&mut self) -> Option<(TypedInstruction<'_, 'a>, Range<usize>)> {
         let op = self.untyped.next()?;
         // TODO: Explore whether dispatching can be made more efficient.
-        match TypedInstruction::dispatch(&op) {
+        let span = op.span();
+        let instruction = match TypedInstruction::dispatch(&op) {
             Some(op) => Some(op),
             // Abort on invalid path operators to avoid drawing garbage, and skip other operators.
             None => {
@@ -404,7 +410,8 @@ impl<'a> TypedIter<'a> {
                     Some(TypedInstruction::Fallback(op.operator))
                 }
             }
-        }
+        }?;
+        Some((instruction, span))
     }
 }
 
