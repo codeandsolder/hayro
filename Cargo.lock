@@ -900,9 +900,9 @@ dependencies = [
 
 [[package]]
 name = "libjpeg-turbo-rs"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "083fece5e695fd3678ab4ec206f6beb23cc511c1f65e797812dc88f5502591fa"
+checksum = "28db3fb0ca18ac61f71c79b36bfc598cc8806bff605e0dbef768f97b1fc0c5bc"
 dependencies = [
  "thiserror",
 ]
@@ -2135,7 +2135,7 @@ checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
 [[package]]
 name = "zlib-rs"
 version = "0.6.8"
-source = "git+https://github.com/codeandsolder/zlib-rs-fast?rev=1f746b2e90019666a0afadfb49740a5d13908296#1f746b2e90019666a0afadfb49740a5d13908296"
+source = "git+https://github.com/codeandsolder/zlib-rs-fast?rev=97a98eebc1c3fb21f34921d0cceed3a2d7c1d12c#97a98eebc1c3fb21f34921d0cceed3a2d7c1d12c"
 
 [[package]]
 name = "zmij"

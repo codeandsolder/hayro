@@ -46,7 +46,7 @@ image = { version = "0.25", default-features = false }
 kurbo = { version = "0.13.0" }
 resvg = { version = "0.47.0" }
 flate2 = { version = "1" }
-zlib-rs = { git = "https://github.com/codeandsolder/zlib-rs-fast", rev = "1f746b2e90019666a0afadfb49740a5d13908296", default-features = false, features = ["rust-allocator"] }
+zlib-rs = { git = "https://github.com/codeandsolder/zlib-rs-fast", rev = "97a98eebc1c3fb21f34921d0cceed3a2d7c1d12c", default-features = false, features = ["rust-allocator"] }
 phf = { version = "0.13.1", default-features = false }
 moxcms = { version = "0.8.1" }
 rustc-hash = { version = "2" }
@@ -56,7 +56,7 @@ smallvec = { version = "1" }
 pdf-writer = { version = "0.15" }
 xmlwriter = { version = "0.1" }
 base64 = { version = "0.22" }
-libjpeg-turbo-rs = { version = "=0.9.0", default-features = false }
+libjpeg-turbo-rs = { version = "=0.10.0", default-features = false }
 vello_cpu = { version = "0.4", default-features = false, features = ["std", "png", "u8_pipeline"] }
 pic-scale = { version = "0.7.12", default-features = false }
 fearless_simd = "1.0.0"
