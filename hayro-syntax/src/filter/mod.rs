@@ -20,6 +20,13 @@ use crate::object::dict::keys::*;
 use crate::object::stream::{DecodeFailure, FilterResult, ImageDecodeParams};
 use core::ops::Deref;
 
+/// Internal policy shared by rendering and lossless rewrite decoding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DecodeMode {
+    Recover,
+    Complete,
+}
+
 /// A data filter.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Filter {
@@ -62,6 +69,38 @@ impl Filter {
         }
     }
 
+    /// Decode one lossless byte filter, requiring a complete encoded member.
+    ///
+    /// Rendering recovery, ignored trailing binary bytes, and implicit partial
+    /// output are not sufficient evidence for lossless rewriting. Image and
+    /// encryption filters are intentionally outside this contract.
+    pub fn decode_complete_lossless(
+        self,
+        data: &[u8],
+        params: &Dict<'_>,
+        limit: crate::Limit<usize>,
+    ) -> Result<alloc::vec::Vec<u8>, DecodeFailure> {
+        self.decode_lossless(data, params, limit, DecodeMode::Complete)
+            .ok_or(DecodeFailure::StreamDecode)
+    }
+
+    fn decode_lossless(
+        self,
+        data: &[u8],
+        params: &Dict<'_>,
+        limit: crate::Limit<usize>,
+        mode: DecodeMode,
+    ) -> Option<alloc::vec::Vec<u8>> {
+        match self {
+            Self::AsciiHexDecode => ascii_hex::decode(data, limit, mode),
+            Self::Ascii85Decode => ascii_85::decode(data, limit, mode),
+            Self::RunLengthDecode => run_length::decode(data, limit, mode),
+            Self::LzwDecode => lzw_flate::lzw::decode(data, params, limit, mode),
+            Self::FlateDecode => lzw_flate::flate::decode(data, params, limit, mode),
+            _ => None,
+        }
+    }
+
     pub(crate) fn apply(
         &self,
         data: &[u8],
@@ -72,19 +111,12 @@ impl Filter {
         let limit = limits.max_decoded_stream_size;
         let result =
             match self {
-                Self::AsciiHexDecode => ascii_hex::decode(data, limit)
-                    .map(FilterResult::from_data)
-                    .ok_or(DecodeFailure::StreamDecode),
-                Self::Ascii85Decode => ascii_85::decode(data, limit)
-                    .map(FilterResult::from_data)
-                    .ok_or(DecodeFailure::StreamDecode),
-                Self::RunLengthDecode => run_length::decode(data, limit)
-                    .map(FilterResult::from_data)
-                    .ok_or(DecodeFailure::StreamDecode),
-                Self::LzwDecode => lzw_flate::lzw::decode(data, params, limit)
-                    .map(FilterResult::from_data)
-                    .ok_or(DecodeFailure::StreamDecode),
-                Self::FlateDecode => lzw_flate::flate::decode(data, params, limit)
+                Self::AsciiHexDecode
+                | Self::Ascii85Decode
+                | Self::RunLengthDecode
+                | Self::LzwDecode
+                | Self::FlateDecode => self
+                    .decode_lossless(data, params, limit, DecodeMode::Recover)
                     .map(FilterResult::from_data)
                     .ok_or(DecodeFailure::StreamDecode),
                 #[cfg(feature = "images")]

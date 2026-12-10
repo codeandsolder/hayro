@@ -1,22 +1,11 @@
-use crate::Limit;
-use crate::reader::Reader;
 use crate::trivia::is_white_space_character;
+use crate::{Limit, filter::DecodeMode};
 use alloc::vec::Vec;
 
-pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
+pub(crate) fn decode(data: &[u8], limit: Limit<usize>, mode: DecodeMode) -> Option<Vec<u8>> {
     const POW_85: [u32; 5] = [52200625, 614125, 7225, 85, 1];
 
-    let mut reader = Reader::new(data);
-
-    let mut read_byte = || -> Option<u8> {
-        loop {
-            let b = reader.read_byte()?;
-
-            if !is_white_space_character(b) {
-                return Some(b);
-            }
-        }
-    };
+    let mut reader = data.iter().copied();
 
     let flush_group = |group: &mut Vec<u8>, decoded: &mut Vec<u8>| -> Option<()> {
         let (digits, output_len): ([u32; 5], usize) = match group.len() {
@@ -61,7 +50,10 @@ pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
     let mut group = Vec::with_capacity(5);
 
     loop {
-        let Some(b) = read_byte() else {
+        let Some(b) = reader.find(|&b| !is_white_space_character(b)) else {
+            if mode == DecodeMode::Complete {
+                return None;
+            }
             // Be lenient and accept what we have (see PDFBOX-5910).
             flush_group(&mut group, &mut decoded)?;
 
@@ -77,6 +69,9 @@ pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
                 }
             }
             b'z' => {
+                if mode == DecodeMode::Complete && !group.is_empty() {
+                    return None;
+                }
                 flush_group(&mut group, &mut decoded)?;
                 if !limit.permits(decoded.len().checked_add(4)?) {
                     return None;
@@ -84,7 +79,12 @@ pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
                 decoded.extend_from_slice(&[0, 0, 0, 0]);
             }
             b'~' => {
-                // Lenient: accept a missing `>`.
+                if mode == DecodeMode::Complete
+                    && (reader.next() != Some(b'>') || !reader.all(is_white_space_character))
+                {
+                    return None;
+                }
+                // Recovery mode accepts a missing terminator.
                 flush_group(&mut group, &mut decoded)?;
 
                 return Some(decoded);
@@ -96,8 +96,10 @@ pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
-    use crate::Limit;
+    use crate::{Limit, filter::DecodeMode};
+    fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
+        super::decode(data, limit, DecodeMode::Recover)
+    }
 
     #[test]
     fn ascii85_zero_group_expansion_limit() {
