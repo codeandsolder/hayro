@@ -1,18 +1,42 @@
-use crate::filter::png::{self, RowFilter};
-use crate::object::Dict;
+use crate::filter::{
+    DecodeMode,
+    png::{self, RowFilter},
+};
 use crate::object::dict::keys::{BITS_PER_COMPONENT, COLORS, COLUMNS, PREDICTOR};
+use crate::object::{Dict, Object};
 use alloc::vec::Vec;
 
-pub(crate) fn apply(data: Vec<u8>, params: &Dict<'_>) -> Option<Vec<u8>> {
-    let predictor = params.get::<u32>(PREDICTOR).unwrap_or(1);
+pub(crate) fn integer_parameter(
+    params: &Dict<'_>,
+    key: &[u8],
+    default: usize,
+    mode: DecodeMode,
+) -> Option<usize> {
+    if mode == DecodeMode::Recover {
+        return Some(params.get::<usize>(key).unwrap_or(default));
+    }
+    match params.get::<Object<'_>>(key) {
+        Some(Object::Number(number)) => usize::try_from(number.as_integer()?).ok(),
+        Some(Object::Null(_)) => Some(default),
+        None if !params.contains_key(key) => Some(default),
+        _ => None,
+    }
+}
+
+pub(crate) fn apply(data: Vec<u8>, params: &Dict<'_>, mode: DecodeMode) -> Option<Vec<u8>> {
+    let predictor = if mode == DecodeMode::Recover {
+        params.get::<u32>(PREDICTOR).unwrap_or(1) as usize
+    } else {
+        integer_parameter(params, PREDICTOR, 1, mode)?
+    };
 
     if predictor == 1 {
         return Some(data);
     }
 
-    let colors = params.get::<usize>(COLORS).unwrap_or(1);
-    let bits_per_component = params.get::<usize>(BITS_PER_COMPONENT).unwrap_or(8);
-    let columns = params.get::<usize>(COLUMNS).unwrap_or(1);
+    let colors = integer_parameter(params, COLORS, 1, mode)?;
+    let bits_per_component = integer_parameter(params, BITS_PER_COMPONENT, 8, mode)?;
+    let columns = integer_parameter(params, COLUMNS, 1, mode)?;
 
     if !matches!(bits_per_component, 1 | 2 | 4 | 8 | 16) {
         return None;
@@ -23,6 +47,23 @@ pub(crate) fn apply(data: Vec<u8>, params: &Dict<'_>) -> Option<Vec<u8>> {
 
     if row_len == 0 {
         return None;
+    }
+
+    if mode == DecodeMode::Complete {
+        match predictor {
+            2 if !data.len().is_multiple_of(row_len) => return None,
+            10..=15 => {
+                let encoded_row_len = row_len.checked_add(1)?;
+                if !data.len().is_multiple_of(encoded_row_len)
+                    || data
+                        .chunks_exact(encoded_row_len)
+                        .any(|row| RowFilter::from_u8(row[0]).is_none())
+                {
+                    return None;
+                }
+            }
+            _ => {}
+        }
     }
 
     match predictor {
@@ -86,7 +127,7 @@ fn png(mut data: Vec<u8>, bytes_per_pixel: usize, row_len: usize) -> Vec<u8> {
             png::unfilter_row(filter, bytes_per_pixel, previous, &mut rest[..len]);
         }
 
-        src += row_len + 1;
+        src += len + 1;
         dst += len;
     }
 

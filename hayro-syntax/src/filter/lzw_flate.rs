@@ -1,21 +1,29 @@
 pub(crate) mod flate {
     use crate::Limit;
-    use crate::filter::predictor;
+    use crate::filter::{DecodeMode, predictor};
     use crate::object::Dict;
     use alloc::vec::Vec;
 
-    pub(crate) fn decode(data: &[u8], params: &Dict<'_>, limit: Limit<usize>) -> Option<Vec<u8>> {
+    pub(crate) fn decode(
+        data: &[u8],
+        params: &Dict<'_>,
+        limit: Limit<usize>,
+        mode: DecodeMode,
+    ) -> Option<Vec<u8>> {
+        if mode == DecodeMode::Complete {
+            return predictor::apply(inflate(data, false, limit, mode).ok()?, params, mode);
+        }
         let data = zlib_body(data).unwrap_or(data);
         // Broken encoders can refer to data before the start, which should read as zeros.
-        let decoded = match inflate(data, false, limit) {
+        let decoded = match inflate(data, false, limit, mode) {
             Ok(decoded) => decoded,
             Err(InflateError::Limit) => return None,
-            Err(InflateError::Partial(_)) => match inflate(data, true, limit) {
+            Err(InflateError::Partial(_)) => match inflate(data, true, limit, mode) {
                 Ok(decoded) | Err(InflateError::Partial(decoded)) => decoded,
                 Err(InflateError::Limit) => return None,
             },
         };
-        predictor::apply(decoded, params)
+        predictor::apply(decoded, params, mode)
     }
 
     const WINDOW_SIZE: usize = 32 * 1024;
@@ -46,12 +54,13 @@ pub(crate) mod flate {
         mut data: &[u8],
         zero_window: bool,
         limit: Limit<usize>,
+        mode: DecodeMode,
     ) -> Result<Vec<u8>, InflateError> {
         use zlib_rs::{Inflate, InflateFlush, Status};
 
         static ZEROS: [u8; WINDOW_SIZE] = [0; WINDOW_SIZE];
 
-        let mut inflate = Inflate::new(false, 15);
+        let mut inflate = Inflate::new(mode == DecodeMode::Complete, 15);
         if zero_window {
             inflate.set_dictionary(&ZEROS).ok();
         }
@@ -59,7 +68,9 @@ pub(crate) mod flate {
         let mut written = 0;
 
         loop {
-            grow_output(&mut out, limit);
+            if written == out.len() {
+                grow_output(&mut out, limit);
+            }
 
             let (total_in, total_out) = (inflate.total_in(), inflate.total_out());
             let result = inflate.decompress(data, &mut out[written..], InflateFlush::Finish);
@@ -72,7 +83,14 @@ pub(crate) mod flate {
             data = data.get(consumed..).unwrap_or_default();
 
             match result {
+                Ok(Status::StreamEnd) if mode == DecodeMode::Complete && data.is_empty() => {
+                    out.truncate(written);
+                    return Ok(out);
+                }
                 Ok(Status::Ok | Status::BufError) if consumed != 0 || produced != 0 => {}
+                _ if mode == DecodeMode::Complete => {
+                    return Err(InflateError::Partial(Vec::new()));
+                }
                 Ok(_) => {
                     out.truncate(written);
                     return Ok(out);
@@ -89,20 +107,32 @@ pub(crate) mod flate {
 pub(crate) mod lzw {
     use crate::Limit;
     use crate::bit_reader::BitReader;
-    use crate::filter::predictor;
+    use crate::filter::{DecodeMode, predictor};
     use crate::object::Dict;
     use crate::object::dict::keys::EARLY_CHANGE;
     use alloc::vec;
     use alloc::vec::Vec;
 
-    pub(crate) fn decode(data: &[u8], params: &Dict<'_>, limit: Limit<usize>) -> Option<Vec<u8>> {
-        let early_change = params
-            .get::<u8>(EARLY_CHANGE)
-            .map(|e| e != 0)
-            .unwrap_or(true);
-        let decoded = decode_impl(data, early_change, limit)?;
-
-        predictor::apply(decoded, params)
+    pub(crate) fn decode(
+        data: &[u8],
+        params: &Dict<'_>,
+        limit: Limit<usize>,
+        mode: DecodeMode,
+    ) -> Option<Vec<u8>> {
+        let early_change = if mode == DecodeMode::Complete {
+            match predictor::integer_parameter(params, EARLY_CHANGE, 1, mode)? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }
+        } else {
+            params
+                .get::<u8>(EARLY_CHANGE)
+                .map(|e| e != 0)
+                .unwrap_or(true)
+        };
+        let decoded = decode_impl(data, early_change, limit, mode)?;
+        predictor::apply(decoded, params, mode)
     }
 
     const CLEAR_TABLE: usize = 256;
@@ -110,10 +140,18 @@ pub(crate) mod lzw {
     const MAX_ENTRIES: usize = 4096;
     const INITIAL_SIZE: u16 = 258;
 
-    fn decode_impl(data: &[u8], early_change: bool, limit: Limit<usize>) -> Option<Vec<u8>> {
+    fn decode_impl(
+        data: &[u8],
+        early_change: bool,
+        limit: Limit<usize>,
+        mode: DecodeMode,
+    ) -> Option<Vec<u8>> {
         let mut table = Table::new(early_change);
         let mut bit_size = table.code_length();
         let mut reader = BitReader::new(data);
+        if mode == DecodeMode::Complete && reader.read(bit_size)? as usize != CLEAR_TABLE {
+            return None;
+        }
         let mut decoded = vec![];
         let mut prev = None;
 
@@ -121,7 +159,7 @@ pub(crate) mod lzw {
             let next = match reader.read(bit_size) {
                 Some(code) => code as usize,
                 None => {
-                    return Some(decoded);
+                    return (mode == DecodeMode::Recover).then_some(decoded);
                 }
             };
 
@@ -131,7 +169,18 @@ pub(crate) mod lzw {
                     prev = None;
                     bit_size = table.code_length();
                 }
-                EOD => return Some(decoded),
+                EOD => {
+                    if mode == DecodeMode::Complete {
+                        let padding = (8 - reader.bit_pos()) % 8;
+                        if padding != 0 && reader.read(padding as u8)? != 0 {
+                            return None;
+                        }
+                        if !reader.at_end() {
+                            return None;
+                        }
+                    }
+                    return Some(decoded);
+                }
                 new => {
                     if new > table.size() {
                         return None;
@@ -240,7 +289,19 @@ pub(crate) mod lzw {
 #[cfg(test)]
 #[rustfmt::skip]
 mod tests {
-    use crate::filter::lzw_flate::{flate, lzw};
+    use crate::filter::DecodeMode;
+    mod flate {
+        use super::{Dict, Limit, DecodeMode};
+        pub(super) fn decode(data: &[u8], params: &Dict<'_>, limit: Limit<usize>) -> Option<Vec<u8>> {
+            crate::filter::lzw_flate::flate::decode(data, params, limit, DecodeMode::Recover)
+        }
+    }
+    mod lzw {
+        use super::{Dict, Limit, DecodeMode};
+        pub(super) fn decode(data: &[u8], params: &Dict<'_>, limit: Limit<usize>) -> Option<Vec<u8>> {
+            crate::filter::lzw_flate::lzw::decode(data, params, limit, DecodeMode::Recover)
+        }
+    }
     use crate::object::Dict;
     use crate::Limit;
 

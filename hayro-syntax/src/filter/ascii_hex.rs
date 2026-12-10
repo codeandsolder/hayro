@@ -1,19 +1,19 @@
 // Keep in sync with `hayro-postscript/src/string/ascii_hex.rs`.
 
-use crate::Limit;
 use crate::trivia::is_white_space_character;
 use crate::util::ByteBuf;
+use crate::{Limit, filter::DecodeMode};
 use alloc::vec::Vec;
 
-pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
-    decode_with_limit(data, limit)
+pub(crate) fn decode(data: &[u8], limit: Limit<usize>, mode: DecodeMode) -> Option<Vec<u8>> {
+    decode_with_limit(data, limit, mode)
 }
 
 pub(crate) fn decode_into<B: ByteBuf>(data: &[u8]) -> Option<B> {
-    decode_with_limit(data, Limit::Unlimited)
+    decode_with_limit(data, Limit::Unlimited, DecodeMode::Recover)
 }
 
-fn decode_with_limit<B: ByteBuf>(data: &[u8], limit: Limit<usize>) -> Option<B> {
+fn decode_with_limit<B: ByteBuf>(data: &[u8], limit: Limit<usize>, mode: DecodeMode) -> Option<B> {
     let mut has_whitespace = false;
     let mut end = data.len();
     let mut digits = 0_usize;
@@ -29,6 +29,15 @@ fn decode_with_limit<B: ByteBuf>(data: &[u8], limit: Limit<usize>) -> Option<B> 
         digits += usize::from(!whitespace);
     }
 
+    if mode == DecodeMode::Complete
+        && (end == data.len()
+            || !data[end + 1..]
+                .iter()
+                .copied()
+                .all(is_white_space_character))
+    {
+        return None;
+    }
     let data = &data[..end];
     let len = digits.div_ceil(2);
     if !limit.permits(len) {
@@ -87,7 +96,10 @@ pub(crate) fn decode_hex_digit(c: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Limit, filter::ascii_hex::decode};
+    use crate::{Limit, filter::DecodeMode};
+    fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
+        super::decode(data, limit, DecodeMode::Recover)
+    }
 
     #[test]
     fn ascii_hex_limit_counts_digits_not_whitespace() {

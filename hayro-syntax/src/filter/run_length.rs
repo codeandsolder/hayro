@@ -1,9 +1,9 @@
-use crate::Limit;
 use crate::reader::Reader;
+use crate::{Limit, filter::DecodeMode};
 use alloc::vec;
 use alloc::vec::Vec;
 
-pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
+pub(crate) fn decode(data: &[u8], limit: Limit<usize>, mode: DecodeMode) -> Option<Vec<u8>> {
     let mut reader = Reader::new(data);
     let mut decoded = vec![];
 
@@ -11,10 +11,18 @@ pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
         let length = reader.read_byte()?;
 
         match length {
-            128 => break,
+            128 => {
+                if mode == DecodeMode::Complete && reader.read_byte().is_some() {
+                    return None;
+                }
+                break;
+            }
             0..=127 => {
                 // PDFBOX-3990, just abort early if stream is invalid.
                 let Some(bytes) = reader.read_bytes(length as usize + 1) else {
+                    if mode == DecodeMode::Complete {
+                        return None;
+                    }
                     break;
                 };
 
@@ -38,16 +46,16 @@ pub(crate) fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::filter::run_length::decode;
+    use crate::{Limit, filter::DecodeMode};
+    fn decode(data: &[u8], limit: Limit<usize>) -> Option<Vec<u8>> {
+        super::decode(data, limit, DecodeMode::Recover)
+    }
 
     #[test]
     fn run_length_expansion_limit() {
         let input = [129, b'A', 128];
-        assert!(decode(&input, crate::Limit::AtMost(127)).is_none());
-        assert_eq!(
-            decode(&input, crate::Limit::AtMost(128)).unwrap(),
-            vec![b'A'; 128]
-        );
+        assert!(decode(&input, Limit::AtMost(127)).is_none());
+        assert_eq!(decode(&input, Limit::AtMost(128)).unwrap(), vec![b'A'; 128]);
     }
 
     #[test]

@@ -42,6 +42,48 @@ pub fn decode_standalone_stream(dictionary: &[u8], data: &[u8]) -> Result<Vec<u8
     Stream::new(data, dict).decoded().map(Cow::into_owned)
 }
 
+/// Decode one complete lossless byte-filter member from a standalone
+/// dictionary with a scalar `/Filter` name and optional direct `/DecodeParms`.
+///
+/// Unlike renderer decoding, this rejects incomplete compressed members,
+/// invalid predictor rows, and trailing data that the codec would discard.
+/// The caller may use this for each already-resolved stage of a filter chain.
+/// Image codecs and encryption are not covered by this lossless contract.
+///
+/// # Errors
+///
+/// Returns an error if the dictionary, codec, parameters, or encoded member
+/// are invalid, unsupported, or exceed the default decoded-stream limit.
+pub fn decode_standalone_lossless_filter(
+    dictionary: &[u8],
+    data: &[u8],
+) -> Result<Vec<u8>, DecodeFailure> {
+    use crate::object::MaybeRef;
+    let mut reader = Reader::new(dictionary);
+    let dict = reader
+        .read_without_context::<Dict<'_>>()
+        .ok_or(DecodeFailure::Unknown)?;
+    reader.skip_white_spaces_and_comments();
+    if reader.read_byte().is_some()
+        || [F, DP, b"FFilter".as_slice(), b"FDecodeParms".as_slice()]
+            .into_iter()
+            .any(|key| dict.contains_key(key))
+    {
+        return Err(DecodeFailure::StreamDecode);
+    }
+    let Some(MaybeRef::NotRef(Object::Name(name))) = dict.get_raw::<Object<'_>>(FILTER) else {
+        return Err(DecodeFailure::StreamDecode);
+    };
+    let filter = Filter::from_name(name).ok_or(DecodeFailure::StreamDecode)?;
+    let params = match dict.get_raw::<Object<'_>>(DECODE_PARMS) {
+        Some(MaybeRef::NotRef(Object::Dict(params))) => params,
+        Some(MaybeRef::NotRef(Object::Null(_))) => Dict::default(),
+        None if !dict.contains_key(DECODE_PARMS) => Dict::default(),
+        _ => return Err(DecodeFailure::StreamDecode),
+    };
+    filter.decode_complete_lossless(data, &params, Limits::DEFAULT.max_decoded_stream_size)
+}
+
 /// Decode standalone image-stream bytes with explicit image metadata.
 ///
 /// Image filters such as DCT, JPX, JBIG2, and CCITT need dimensions and
@@ -503,6 +545,104 @@ mod tests {
         .unwrap();
         assert_eq!(result, b"ABC");
         assert!(super::decode_standalone_stream(b"not a dictionary", b"").is_err());
+    }
+
+    #[test]
+    fn complete_lossless_filters_require_terminators_and_preserve_decoded_bytes() {
+        use super::decode_standalone_lossless_filter as complete;
+        type Case<'a> = (&'a [u8], &'a [u8], &'a [u8], &'a [&'a [u8]]);
+        let cases: &[Case<'_>] = &[
+            (
+                b"<< /Filter /ASCIIHexDecode >>",
+                b"4142> \n",
+                b"AB",
+                &[b"4142", b"4142>junk", b"4g>"],
+            ),
+            (
+                b"<< /Filter /ASCII85Decode >>",
+                b"z~>",
+                &[0, 0, 0, 0],
+                &[b"z", b"z~", b"!!z~>", b"z~>!"],
+            ),
+            (
+                b"<< /Filter /RunLengthDecode >>",
+                &[1, b'A', b'B', 128],
+                b"AB",
+                &[&[1, b'A'], &[1, b'A', b'B'], &[1, b'A', b'B', 128, 0]],
+            ),
+            (
+                b"<< /Filter /LZWDecode >>",
+                &[0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01],
+                b"-----A---B",
+                &[
+                    &[0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85],
+                    &[0x20, 0xC0, 0x40],
+                ],
+            ),
+        ];
+        for (dictionary, encoded, expected, malformed) in cases {
+            assert_eq!(complete(dictionary, encoded).unwrap(), *expected);
+            for encoded in *malformed {
+                assert!(
+                    complete(dictionary, encoded).is_err(),
+                    "{dictionary:?}: {encoded:?}"
+                );
+            }
+        }
+        // Rendering can still recover an absent ASCIIHex terminator.
+        assert_eq!(
+            super::decode_standalone_stream(b"<< /Filter /ASCIIHexDecode >>", b"4142").unwrap(),
+            b"AB"
+        );
+    }
+
+    #[test]
+    fn complete_flate_verifies_checksum_and_predictor_before_returning_bytes() {
+        use super::decode_standalone_lossless_filter as complete;
+        let plain = vec![b'X'; 128 * 1024];
+        let mut output = vec![0; zlib_rs::compress_bound(plain.len())];
+        let (encoded, status) =
+            zlib_rs::compress_slice(&mut output, &plain, zlib_rs::DeflateConfig::new(6));
+        assert_eq!(status, zlib_rs::ReturnCode::Ok);
+        let dictionary = b"<< /Filter /FlateDecode >>";
+        assert_eq!(complete(dictionary, encoded).unwrap(), plain);
+        assert!(complete(dictionary, &encoded[..encoded.len() - 1]).is_err());
+        let mut invalid = encoded.to_vec();
+        *invalid.last_mut().unwrap() ^= 1;
+        assert!(complete(dictionary, &invalid).is_err());
+        let mut trailing = encoded.to_vec();
+        trailing.push(0);
+        assert!(complete(dictionary, &trailing).is_err());
+        let predictor = b"<< /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 2 >> >>";
+        let mut output = vec![0; 128];
+        let (encoded, status) = zlib_rs::compress_slice(
+            &mut output,
+            &[2, 1, 2, 2, 3, 4],
+            zlib_rs::DeflateConfig::new(6),
+        );
+        assert_eq!(status, zlib_rs::ReturnCode::Ok);
+        assert_eq!(complete(predictor, encoded).unwrap(), [1, 2, 4, 6]);
+        for raw in [&[2, 1, 2, 2][..], &[5, 1, 2][..]] {
+            let (encoded, status) =
+                zlib_rs::compress_slice(&mut output, raw, zlib_rs::DeflateConfig::new(6));
+            assert_eq!(status, zlib_rs::ReturnCode::Ok);
+            assert!(complete(predictor, encoded).is_err());
+        }
+    }
+
+    #[test]
+    fn complete_lossless_filter_rejects_non_scalar_and_invalid_parameters() {
+        use super::decode_standalone_lossless_filter as complete;
+        for dictionary in [
+            b"<< /Filter [/ASCIIHexDecode] >>".as_slice(),
+            b"<< /Filter /Unknown >>",
+            b"<< /Filter /ASCIIHexDecode /DecodeParms 1 >>",
+            b"<< /Filter /ASCIIHexDecode /DecodeParms 8 0 R >>",
+            b"<< /Filter /ASCIIHexDecode /F (external) >>",
+            b"<< /Filter /ASCIIHexDecode >> invalid",
+        ] {
+            assert!(complete(dictionary, b"41>").is_err());
+        }
     }
 
     #[test]
