@@ -24,7 +24,11 @@ pub(crate) fn integer_parameter(
 }
 
 pub(crate) fn apply(data: Vec<u8>, params: &Dict<'_>, mode: DecodeMode) -> Option<Vec<u8>> {
-    let predictor = integer_parameter(params, PREDICTOR, 1, mode)?;
+    let predictor = if mode == DecodeMode::Recover {
+        params.get::<u32>(PREDICTOR).unwrap_or(1) as usize
+    } else {
+        integer_parameter(params, PREDICTOR, 1, mode)?
+    };
 
     if predictor == 1 {
         return Some(data);

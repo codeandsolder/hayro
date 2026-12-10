@@ -68,7 +68,9 @@ pub(crate) mod flate {
         let mut written = 0;
 
         loop {
-            grow_output(&mut out, limit);
+            if written == out.len() {
+                grow_output(&mut out, limit);
+            }
 
             let (total_in, total_out) = (inflate.total_in(), inflate.total_out());
             let result = inflate.decompress(data, &mut out[written..], InflateFlush::Finish);
@@ -290,13 +292,13 @@ mod tests {
     use crate::filter::DecodeMode;
     mod flate {
         use super::{Dict, Limit, DecodeMode};
-        pub fn decode(data: &[u8], params: &Dict<'_>, limit: Limit<usize>) -> Option<Vec<u8>> {
+        pub(super) fn decode(data: &[u8], params: &Dict<'_>, limit: Limit<usize>) -> Option<Vec<u8>> {
             crate::filter::lzw_flate::flate::decode(data, params, limit, DecodeMode::Recover)
         }
     }
     mod lzw {
         use super::{Dict, Limit, DecodeMode};
-        pub fn decode(data: &[u8], params: &Dict<'_>, limit: Limit<usize>) -> Option<Vec<u8>> {
+        pub(super) fn decode(data: &[u8], params: &Dict<'_>, limit: Limit<usize>) -> Option<Vec<u8>> {
             crate::filter::lzw_flate::lzw::decode(data, params, limit, DecodeMode::Recover)
         }
     }

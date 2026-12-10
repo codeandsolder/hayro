@@ -18,6 +18,7 @@ use crate::object::Dict;
 use crate::object::Name;
 use crate::object::dict::keys::*;
 use crate::object::stream::{DecodeFailure, FilterResult, ImageDecodeParams};
+use alloc::vec::Vec;
 use core::ops::Deref;
 
 /// Internal policy shared by rendering and lossless rewrite decoding.
@@ -74,12 +75,16 @@ impl Filter {
     /// Rendering recovery, ignored trailing binary bytes, and implicit partial
     /// output are not sufficient evidence for lossless rewriting. Image and
     /// encryption filters are intentionally outside this contract.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid, incomplete, unsupported, or oversized member.
     pub fn decode_complete_lossless(
         self,
         data: &[u8],
         params: &Dict<'_>,
         limit: crate::Limit<usize>,
-    ) -> Result<alloc::vec::Vec<u8>, DecodeFailure> {
+    ) -> Result<Vec<u8>, DecodeFailure> {
         self.decode_lossless(data, params, limit, DecodeMode::Complete)
             .ok_or(DecodeFailure::StreamDecode)
     }
@@ -90,7 +95,7 @@ impl Filter {
         params: &Dict<'_>,
         limit: crate::Limit<usize>,
         mode: DecodeMode,
-    ) -> Option<alloc::vec::Vec<u8>> {
+    ) -> Option<Vec<u8>> {
         match self {
             Self::AsciiHexDecode => ascii_hex::decode(data, limit, mode),
             Self::Ascii85Decode => ascii_85::decode(data, limit, mode),

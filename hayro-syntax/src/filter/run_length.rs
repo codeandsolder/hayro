@@ -54,11 +54,8 @@ mod tests {
     #[test]
     fn run_length_expansion_limit() {
         let input = [129, b'A', 128];
-        assert!(decode(&input, crate::Limit::AtMost(127)).is_none());
-        assert_eq!(
-            decode(&input, crate::Limit::AtMost(128)).unwrap(),
-            vec![b'A'; 128]
-        );
+        assert!(decode(&input, Limit::AtMost(127)).is_none());
+        assert_eq!(decode(&input, Limit::AtMost(128)).unwrap(), vec![b'A'; 128]);
     }
 
     #[test]

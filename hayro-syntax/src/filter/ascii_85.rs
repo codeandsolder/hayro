@@ -80,7 +80,8 @@ pub(crate) fn decode(data: &[u8], limit: Limit<usize>, mode: DecodeMode) -> Opti
             }
             b'~' => {
                 if mode == DecodeMode::Complete
-                    && (reader.next() != Some(b'>') || !reader.all(is_white_space_character))
+                    && (reader.find(|&byte| !is_white_space_character(byte)) != Some(b'>')
+                        || !reader.all(is_white_space_character))
                 {
                     return None;
                 }

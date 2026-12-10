@@ -550,7 +550,8 @@ mod tests {
     #[test]
     fn complete_lossless_filters_require_terminators_and_preserve_decoded_bytes() {
         use super::decode_standalone_lossless_filter as complete;
-        let cases: &[(&[u8], &[u8], &[u8], &[&[u8]])] = &[
+        type Case<'a> = (&'a [u8], &'a [u8], &'a [u8], &'a [&'a [u8]]);
+        let cases: &[Case<'_>] = &[
             (
                 b"<< /Filter /ASCIIHexDecode >>",
                 b"4142> \n",
