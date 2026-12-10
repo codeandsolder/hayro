@@ -1,7 +1,7 @@
-use crate::Limits;
 use crate::object::Dict;
 use crate::object::dict::keys::COLOR_TRANSFORM;
 use crate::object::stream::{FilterResult, ImageColorSpace, ImageData, ImageDecodeParams};
+use crate::{Limits, filter::DecodeMode};
 use alloc::borrow::Cow;
 mod components;
 use components::raw_channels;
@@ -12,13 +12,18 @@ pub(crate) fn decode(
     params: &Dict<'_>,
     image_params: &ImageDecodeParams,
     limits: Limits,
+    mode: DecodeMode,
 ) -> Option<FilterResult<'static>> {
     if image_params.width > u16::MAX as u32 || image_params.height > u16::MAX as u32 {
         return None;
     }
 
     // Some JPEGs have bogus oversized dimensions, so patch them from the image dictionary.
-    let data = maybe_patch_jpeg_dimensions(data, image_params)?;
+    let data = if mode == DecodeMode::Recover {
+        maybe_patch_jpeg_dimensions(data, image_params)?
+    } else {
+        Cow::Borrowed(data)
+    };
     let dimension = limits
         .max_image_dimension
         .bound()
@@ -31,10 +36,21 @@ pub(crate) fn decode(
         ..DecodeLimits::default()
     };
     let mut decoder = Decoder::new_with_limits(&data, codec_limits).ok()?;
-    decoder.set_lenient(true);
+    decoder.set_lenient(mode == DecodeMode::Recover);
     let frame = decoder.header().clone();
     let (width, height) = frame.dimensions();
     let components = frame.components.len();
+    if mode == DecodeMode::Complete
+        && (frame.precision != 8
+            || image_params.bpc.is_some_and(|depth| depth != 8)
+            || image_params
+                .num_components
+                .is_some_and(|count| usize::from(count) != components)
+            || (image_params.width != 0 && image_params.width != u32::from(frame.width))
+            || (image_params.height != 0 && image_params.height != u32::from(frame.height)))
+    {
+        return None;
+    }
     let length = width.checked_mul(height)?.checked_mul(components)?;
     if !limits.permits_image(u32::from(frame.width), u32::from(frame.height))
         || !limits.max_decoded_stream_size.permits(length)
@@ -48,9 +64,15 @@ pub(crate) fn decode(
         return None;
     }
 
+    if mode == DecodeMode::Complete
+        && super::predictor::integer_parameter(params, COLOR_TRANSFORM, 1, mode)? > 1
+    {
+        return None;
+    }
     let input = decoder.jpeg_color_space();
     let color_space = match components {
         1 => Some(ImageColorSpace::Gray),
+        2 if mode == DecodeMode::Complete => Some(ImageColorSpace::Unknown(2)),
         2 => None,
         3 => Some(ImageColorSpace::Rgb),
         4 => Some(ImageColorSpace::Cmyk),
@@ -186,6 +208,14 @@ fn find_sof_marker(data: &[u8]) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::object::FromBytes;
+    fn decode(
+        data: &[u8],
+        params: &Dict<'_>,
+        image_params: &ImageDecodeParams,
+        limits: Limits,
+    ) -> Option<FilterResult<'static>> {
+        super::decode(data, params, image_params, limits, DecodeMode::Recover)
+    }
     use alloc::vec;
     use libjpeg_turbo_rs::{Encoder, Subsampling};
 
@@ -340,6 +370,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(truncated.data, full.data);
+    }
+
+    #[test]
+    fn complete_image_decode_rejects_repaired_dimensions_and_truncated_scan() {
+        use crate::object::stream::decode_standalone_complete_image_filter;
+        let pixels = [203, 61, 17].repeat(16 * 8);
+        let jpeg = Encoder::new(&pixels, 16, 8, PixelFormat::Rgb)
+            .quality(95)
+            .subsampling(Subsampling::S444)
+            .encode()
+            .unwrap();
+        let dictionary = b"<< /Filter /DCTDecode >>";
+        let params = image_params(16, 8, 3);
+        let verified = decode_standalone_complete_image_filter(dictionary, &jpeg, &params).unwrap();
+        let recovered = decode(&jpeg, &Dict::default(), &params, Limits::DEFAULT).unwrap();
+        assert_eq!(verified.data, recovered.data);
+        assert_eq!(verified.image_data, recovered.image_data);
+        for params in [
+            image_params(8, 16, 3),
+            image_params(8, 8, 3),
+            image_params(16, 8, 1),
+        ] {
+            assert!(decode_standalone_complete_image_filter(dictionary, &jpeg, &params).is_err());
+        }
+        let truncated = &jpeg[..jpeg.len() - 3];
+        assert!(decode_standalone_complete_image_filter(dictionary, truncated, &params).is_err());
     }
 
     #[test]

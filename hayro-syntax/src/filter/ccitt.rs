@@ -1,9 +1,9 @@
-use crate::Limits;
 use crate::object::Dict;
 use crate::object::dict::keys::{
     BLACK_IS_1, COLUMNS, ENCODED_BYTE_ALIGN, END_OF_BLOCK, END_OF_LINE, K, ROWS,
 };
 use crate::object::stream::{FilterResult, ImageColorSpace, ImageData, ImageDecodeParams};
+use crate::{Limits, filter::DecodeMode};
 use alloc::borrow::Cow;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -14,6 +14,7 @@ pub(crate) fn decode(
     params: &Dict<'_>,
     image_params: &ImageDecodeParams,
     limits: Limits,
+    mode: DecodeMode,
 ) -> Option<FilterResult<'static>> {
     let k = params.get::<i32>(K).unwrap_or(0);
 
@@ -27,7 +28,9 @@ pub(crate) fn decode(
     if columns == 0 || !limits.permits_image(columns, rows) {
         return None;
     }
-    let stride = if image_params.is_indexed {
+    let packed =
+        image_params.is_indexed || (mode == DecodeMode::Complete && image_params.bpc == Some(1));
+    let stride = if packed {
         (columns as usize).div_ceil(8)
     } else {
         columns as usize
@@ -67,7 +70,7 @@ pub(crate) fn decode(
         } else {
             EncodingMode::Group3_2D
         },
-        strict: false,
+        strict: mode == DecodeMode::Complete,
         cancel: None,
     };
     let white: u8 = if params.get::<bool>(BLACK_IS_1).unwrap_or(false) {
@@ -77,7 +80,7 @@ pub(crate) fn decode(
     };
 
     // Expand to 8 bpc unless indexed, for easier RGBA8 conversion.
-    let (decoded, bpc, decoded_rows) = if image_params.is_indexed {
+    let (decoded, bpc, decoded_rows) = if packed {
         struct BitPackDecoder {
             output: Vec<u8>,
             columns: u32,
@@ -138,7 +141,11 @@ pub(crate) fn decode(
         let result = hayro_ccitt::decode(data, &mut decoder, &settings);
 
         // Lenient: return partial output if at least one row decoded (0001763.pdf).
-        if decoder.decoded_rows > row_limit || (result.is_err() && decoder.decoded_rows == 0) {
+        if (mode == DecodeMode::Complete
+            && (result.is_err() || (rows != 0 && decoder.decoded_rows != rows)))
+            || decoder.decoded_rows > row_limit
+            || (result.is_err() && decoder.decoded_rows == 0)
+        {
             return None;
         }
 
@@ -188,7 +195,11 @@ pub(crate) fn decode(
         };
         let result = hayro_ccitt::decode(data, &mut decoder, &settings);
 
-        if decoder.decoded_rows > row_limit || (result.is_err() && decoder.decoded_rows == 0) {
+        if (mode == DecodeMode::Complete
+            && (result.is_err() || (rows != 0 && decoder.decoded_rows != rows)))
+            || decoder.decoded_rows > row_limit
+            || (result.is_err() && decoder.decoded_rows == 0)
+        {
             return None;
         }
 
@@ -250,7 +261,15 @@ fn fill_short<T: Copy>(slice: &mut [T], value: T) {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use super::{DecodeMode, FilterResult};
+    fn decode(
+        data: &[u8],
+        params: &Dict<'_>,
+        image_params: &ImageDecodeParams,
+        limits: Limits,
+    ) -> Option<FilterResult<'static>> {
+        super::decode(data, params, image_params, limits, DecodeMode::Recover)
+    }
     use crate::Limits;
     use crate::object::FromBytes;
     use crate::object::dict::Dict;
@@ -270,6 +289,35 @@ mod tests {
 
         assert_eq!(decoded.data.as_ref(), &[0; 8]);
         assert_eq!(decoded.image_data.unwrap().height, 1);
+    }
+
+    #[test]
+    fn complete_fax_returns_packed_samples_and_requires_every_row() {
+        use crate::object::stream::decode_standalone_complete_image_filter;
+        let dictionary =
+            b"<< /Filter /CCITTFaxDecode /DecodeParms << /K 0 /Columns 8 /Rows 1 >> >>";
+        let params = ImageDecodeParams {
+            width: 8,
+            height: 1,
+            bpc: Some(1),
+            num_components: Some(1),
+            ..Default::default()
+        };
+        let result =
+            decode_standalone_complete_image_filter(dictionary, &[0x35, 0x14], &params).unwrap();
+        assert_eq!(result.data.as_ref(), &[0]);
+        let metadata = result.image_data.unwrap();
+        assert_eq!(
+            (metadata.width, metadata.height, metadata.bits_per_component),
+            (8, 1, 1)
+        );
+        let params = ImageDecodeParams {
+            height: 2,
+            ..params
+        };
+        assert!(
+            decode_standalone_complete_image_filter(dictionary, &[0x35, 0x14], &params).is_err()
+        );
     }
 
     #[test]

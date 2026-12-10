@@ -112,37 +112,37 @@ impl Filter {
         params: &Dict<'_>,
         #[cfg_attr(not(feature = "images"), allow(unused))] image_params: &ImageDecodeParams,
         limits: Limits,
+        mode: DecodeMode,
     ) -> Result<FilterResult<'static>, DecodeFailure> {
         let limit = limits.max_decoded_stream_size;
-        let result =
-            match self {
-                Self::AsciiHexDecode
-                | Self::Ascii85Decode
-                | Self::RunLengthDecode
-                | Self::LzwDecode
-                | Self::FlateDecode => self
-                    .decode_lossless(data, params, limit, DecodeMode::Recover)
-                    .map(FilterResult::from_data)
-                    .ok_or(DecodeFailure::StreamDecode),
-                #[cfg(feature = "images")]
-                Self::DctDecode => dct::decode(data, params, image_params, limits)
-                    .ok_or(DecodeFailure::ImageDecode),
-                #[cfg(feature = "images")]
-                Self::CcittFaxDecode => ccitt::decode(data, params, image_params, limits)
-                    .ok_or(DecodeFailure::ImageDecode),
-                #[cfg(feature = "images")]
-                Self::Jbig2Decode => jbig2::decode(data, params, image_params, limits)
-                    .ok_or(DecodeFailure::ImageDecode),
-                #[cfg(feature = "images")]
-                Self::JpxDecode => {
-                    jpx::decode(data, image_params, limits).ok_or(DecodeFailure::ImageDecode)
-                }
-                #[cfg(not(feature = "images"))]
-                Self::DctDecode | Self::CcittFaxDecode | Self::Jbig2Decode | Self::JpxDecode => {
-                    Err(DecodeFailure::ImageDecode)
-                }
-                _ => Err(DecodeFailure::StreamDecode),
-            }?;
+        let result = match self {
+            Self::AsciiHexDecode
+            | Self::Ascii85Decode
+            | Self::RunLengthDecode
+            | Self::LzwDecode
+            | Self::FlateDecode => self
+                .decode_lossless(data, params, limit, mode)
+                .map(FilterResult::from_data)
+                .ok_or(DecodeFailure::StreamDecode),
+            #[cfg(feature = "images")]
+            Self::DctDecode => dct::decode(data, params, image_params, limits, mode)
+                .ok_or(DecodeFailure::ImageDecode),
+            #[cfg(feature = "images")]
+            Self::CcittFaxDecode => ccitt::decode(data, params, image_params, limits, mode)
+                .ok_or(DecodeFailure::ImageDecode),
+            #[cfg(feature = "images")]
+            Self::Jbig2Decode => jbig2::decode(data, params, image_params, limits, mode)
+                .ok_or(DecodeFailure::ImageDecode),
+            #[cfg(feature = "images")]
+            Self::JpxDecode => {
+                jpx::decode(data, image_params, limits, mode).ok_or(DecodeFailure::ImageDecode)
+            }
+            #[cfg(not(feature = "images"))]
+            Self::DctDecode | Self::CcittFaxDecode | Self::Jbig2Decode | Self::JpxDecode => {
+                Err(DecodeFailure::ImageDecode)
+            }
+            _ => Err(DecodeFailure::StreamDecode),
+        }?;
         if !limit.permits(result.data.len()) {
             return Err(DecodeFailure::StreamDecode);
         }

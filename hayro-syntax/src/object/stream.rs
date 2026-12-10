@@ -2,7 +2,7 @@
 
 use crate::Limits;
 use crate::crypto::DecryptionTarget;
-use crate::filter::Filter;
+use crate::filter::{DecodeMode, Filter};
 use crate::object::Dict;
 use crate::object::Name;
 use crate::object::dict::keys::{DECODE_PARMS, DP, F, FILTER, IDENTITY, LENGTH, NAME, TYPE, XREF};
@@ -58,6 +58,41 @@ pub fn decode_standalone_lossless_filter(
     dictionary: &[u8],
     data: &[u8],
 ) -> Result<Vec<u8>, DecodeFailure> {
+    let (filter, params) = standalone_filter(dictionary)?;
+    filter.decode_complete_lossless(data, &params, Limits::DEFAULT.max_decoded_stream_size)
+}
+
+/// Decode one image codec without rendering recovery, retaining the actual
+/// output dimensions, sample depth, color channel count and embedded alpha.
+/// The caller must reconcile those properties with the PDF image dictionary
+/// before using the samples as transformation evidence.
+///
+/// # Errors
+///
+/// Returns an error for an invalid or unsupported image codec, parameters,
+/// or image that violates the configured decoding limits.
+pub fn decode_standalone_complete_image_filter(
+    dictionary: &[u8],
+    data: &[u8],
+    image_params: &ImageDecodeParams,
+) -> Result<FilterResult<'static>, DecodeFailure> {
+    let (filter, params) = standalone_filter(dictionary)?;
+    if !matches!(
+        filter,
+        Filter::DctDecode | Filter::CcittFaxDecode | Filter::Jbig2Decode | Filter::JpxDecode
+    ) {
+        return Err(DecodeFailure::ImageDecode);
+    }
+    filter.apply(
+        data,
+        &params,
+        image_params,
+        Limits::DEFAULT,
+        DecodeMode::Complete,
+    )
+}
+
+fn standalone_filter(dictionary: &[u8]) -> Result<(Filter, Dict<'_>), DecodeFailure> {
     use crate::object::MaybeRef;
     let mut reader = Reader::new(dictionary);
     let dict = reader
@@ -81,7 +116,7 @@ pub fn decode_standalone_lossless_filter(
         None if !dict.contains_key(DECODE_PARMS) => Dict::default(),
         _ => return Err(DecodeFailure::StreamDecode),
     };
-    filter.decode_complete_lossless(data, &params, Limits::DEFAULT.max_decoded_stream_size)
+    Ok((filter, params))
 }
 
 /// Decode standalone image-stream bytes with explicit image metadata.
@@ -286,6 +321,7 @@ impl<'a> Stream<'a> {
                 params,
                 image_params,
                 limits,
+                DecodeMode::Recover,
             )?;
             current = Some(new);
         }
@@ -361,7 +397,7 @@ pub enum DecodeFailure {
 }
 
 /// An image color space.
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum ImageColorSpace {
     /// Grayscale color space.
     Gray,
@@ -373,7 +409,20 @@ pub enum ImageColorSpace {
     Unknown(u8),
 }
 
+impl ImageColorSpace {
+    /// Number of decoded color components per pixel.
+    pub const fn num_components(self) -> u8 {
+        match self {
+            Self::Gray => 1,
+            Self::Rgb => 3,
+            Self::Cmyk => 4,
+            Self::Unknown(count) => count,
+        }
+    }
+}
+
 /// Additional data that is extracted from some image streams.
+#[derive(Debug, PartialEq, Eq)]
 pub struct ImageData {
     /// An optional alpha channel of the image.
     pub alpha: Option<Vec<u8>>,

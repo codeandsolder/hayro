@@ -1,8 +1,8 @@
-use crate::Limits;
 use crate::object::Dict;
 use crate::object::Stream;
 use crate::object::dict::keys::JBIG2_GLOBALS;
 use crate::object::stream::{FilterResult, ImageColorSpace, ImageData, ImageDecodeParams};
+use crate::{Limits, filter::DecodeMode};
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
@@ -11,12 +11,19 @@ pub(crate) fn decode(
     params: &Dict<'_>,
     image_params: &ImageDecodeParams,
     limits: Limits,
+    mode: DecodeMode,
 ) -> Option<FilterResult<'static>> {
     let globals = params
         .get::<Stream<'_>>(JBIG2_GLOBALS)
         .and_then(|g| g.decoded_data().ok());
 
-    let settings = hayro_jbig2::DecodeSettings::default();
+    if mode == DecodeMode::Complete && params.contains_key(JBIG2_GLOBALS) && globals.is_none() {
+        return None;
+    }
+    let settings = hayro_jbig2::DecodeSettings {
+        strict: mode == DecodeMode::Complete,
+        ..Default::default()
+    };
     let globals = globals
         .map(|globals| hayro_jbig2::Globals::new(&globals, &settings))
         .transpose()
@@ -29,7 +36,9 @@ pub(crate) fn decode(
 
     // Expand to 8 bpc unless indexed, for easier RGBA8 conversion.
     // JBIG2 uses 1 for black, PDF uses 0.
-    let (decoded, bpc) = if image_params.is_indexed {
+    let packed =
+        image_params.is_indexed || (mode == DecodeMode::Complete && image_params.bpc == Some(1));
+    let (decoded, bpc) = if packed {
         let width = bitmap.width() as usize;
         let row_bytes = width.div_ceil(8);
         let mut packed = Vec::with_capacity(row_bytes * bitmap.height() as usize);
