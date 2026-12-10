@@ -1,33 +1,21 @@
 use crate::Limits;
 use crate::bit_reader::BitWriter;
-use crate::filter::FilterResult;
+use crate::filter::{DecodeMode, FilterResult};
 use crate::object::stream::{ImageColorSpace, ImageData, ImageDecodeParams};
 use alloc::borrow::Cow;
 use alloc::vec;
 use alloc::vec::Vec;
 use hayro_jpeg2000::{ColorSpace, DecodeSettings};
 
-impl ImageColorSpace {
-    fn num_components(&self) -> u8 {
-        match self {
-            Self::Gray => 1,
-            Self::Rgb => 3,
-            Self::Cmyk => 4,
-            Self::Unknown(num) => *num,
-        }
-    }
-}
-
 pub(crate) fn decode(
     data: &[u8],
     params: &ImageDecodeParams,
     limits: Limits,
+    mode: DecodeMode,
 ) -> Option<FilterResult<'static>> {
-    use crate::object::stream::ImageColorSpace;
-
     let settings = DecodeSettings {
         resolve_palette_indices: false,
-        strict: false,
+        strict: mode == DecodeMode::Complete,
         target_resolution: params.target_dimension,
         cancel: None,
     };
@@ -43,7 +31,7 @@ pub(crate) fn decode(
     if !limits.permits_image(width, height) {
         return None;
     }
-    let bpc = if params.is_indexed {
+    let bpc = if params.is_indexed || mode == DecodeMode::Complete {
         image.original_bit_depth()
     } else {
         8
@@ -64,19 +52,44 @@ pub(crate) fn decode(
         },
     };
     let has_alpha = image.has_alpha();
+    let pixels = (width as usize).checked_mul(height as usize)?;
+    let color_components = usize::from(cs.num_components());
+    let total_channels = color_components.checked_add(usize::from(has_alpha))?;
+    if total_channels == 0
+        || !limits
+            .max_decoded_stream_size
+            .permits(pixels.checked_mul(total_channels)?)
+    {
+        return None;
+    }
+    if mode == DecodeMode::Complete
+        && (!matches!(bpc, 1 | 2 | 4 | 8) || params.bpc.is_some_and(|depth| depth != bpc))
+    {
+        return None;
+    }
     let mut decoder_context = hayro_jpeg2000::DecoderContext::default();
-    let bitmap = image.decode(&mut decoder_context).ok()?.data_u8().ok()?;
+    let decoded = image.decode(&mut decoder_context).ok()?;
+    if mode == DecodeMode::Complete
+        && (decoded.components().len() != total_channels
+            || decoded.components().iter().any(|component| {
+                component.bit_depth() != bpc || component.samples().len() != pixels
+            }))
+    {
+        return None;
+    }
+    let bitmap = decoded.data_u8().ok()?;
+    if mode == DecodeMode::Complete && bitmap.len() != pixels.checked_mul(total_channels)? {
+        return None;
+    }
 
     let (mut data, mut alpha) = if !has_alpha {
         (bitmap, None)
     } else {
-        let total_channels = cs.num_components() + 1;
-        let mut color_channels = Vec::with_capacity(
-            (bitmap.len() / total_channels as usize) * cs.num_components() as usize,
-        );
-        let mut alpha_channel = Vec::with_capacity(bitmap.len() / total_channels as usize);
+        let mut color_channels =
+            Vec::with_capacity((bitmap.len() / total_channels) * color_components);
+        let mut alpha_channel = Vec::with_capacity(bitmap.len() / total_channels);
 
-        for sample in bitmap.chunks_exact(total_channels as usize) {
+        for sample in bitmap.chunks_exact(total_channels) {
             let (alpha, color) = sample.split_last()?;
             alpha_channel.push(*alpha);
             color_channels.extend_from_slice(color);
@@ -88,7 +101,11 @@ pub(crate) fn decode(
     // The decoder always outputs 8 bits.
     if bpc != 8 {
         data = scale(&data, bpc, cs.num_components(), width, height)?;
-        alpha = alpha.and_then(|alpha| scale(&alpha, bpc, cs.num_components(), width, height));
+        // Alpha is a separate single-channel plane, independent of color depth.
+        // Leave it at the decoder's 8-bit output in complete mode.
+        if mode == DecodeMode::Recover {
+            alpha = alpha.and_then(|alpha| scale(&alpha, bpc, 1, width, height));
+        }
     }
 
     Some(FilterResult {
@@ -115,7 +132,7 @@ fn scale(
     }
 
     let div_factor = ((1 << 8) - 1) as f32;
-    let mul_factor = ((1_u32 << bit_per_component) - 1) as f32;
+    let mul_factor = (u32::MAX >> (32 - bit_per_component)) as f32;
 
     let bits_per_row = (width as usize)
         .checked_mul(num_components as usize)?
@@ -135,7 +152,43 @@ fn scale(
     }
 
     let final_pos = writer.cur_pos();
-    input.truncate(final_pos);
+    input.truncate(final_pos.div_ceil(8));
 
     Some(input)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::object::stream::{ImageDecodeParams, decode_standalone_complete_image_filter};
+
+    #[test]
+    fn complete_jpx_retains_color_and_alpha_planes() {
+        let data = include_bytes!("../../../hayro-jpeg2000/tests/streams/jp2_rgba.jp2");
+        let params = ImageDecodeParams {
+            bpc: Some(8),
+            num_components: Some(3),
+            ..Default::default()
+        };
+        let decoded =
+            decode_standalone_complete_image_filter(b"<< /Filter /JPXDecode >>", data, &params)
+                .unwrap();
+        let image = decoded.image_data.unwrap();
+        let pixels = image.width as usize * image.height as usize;
+        assert_eq!(image.bits_per_component, 8);
+        assert_eq!(image.color_space.unwrap().num_components(), 3);
+        assert_eq!(decoded.data.len(), pixels * 3);
+        assert_eq!(image.alpha.unwrap().len(), pixels);
+        let wrong_depth = ImageDecodeParams {
+            bpc: Some(4),
+            ..params
+        };
+        assert!(
+            decode_standalone_complete_image_filter(
+                b"<< /Filter /JPXDecode >>",
+                data,
+                &wrong_depth
+            )
+            .is_err()
+        );
+    }
 }
