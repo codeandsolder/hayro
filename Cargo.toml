@@ -46,7 +46,7 @@ image = { version = "0.25", default-features = false }
 kurbo = { version = "0.13.0" }
 resvg = { version = "0.47.0" }
 flate2 = { version = "1" }
-zlib-rs = { git = "https://github.com/codeandsolder/zlib-rs-fast", rev = "97a98eebc1c3fb21f34921d0cceed3a2d7c1d12c", default-features = false, features = ["rust-allocator"] }
+zlib-rs = { git = "https://github.com/codeandsolder/zlib-rs-fast", rev = "8ce62737008e5b36d8d1cc936e147e8dc100d349", default-features = false, features = ["rust-allocator"] }
 phf = { version = "0.13.1", default-features = false }
 moxcms = { version = "0.8.1" }
 rustc-hash = { version = "2" }
