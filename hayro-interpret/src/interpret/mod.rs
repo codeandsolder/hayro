@@ -18,7 +18,7 @@ use hayro_syntax::content::ops::TypedInstruction;
 use hayro_syntax::object::dict::keys::{ANNOTS, AP, AS, F, N, OC, RECT};
 use hayro_syntax::object::{Array, Dict, Name, Object, Rect, Stream, dict_or_stream};
 use hayro_syntax::page::{Page, Resources};
-use kurbo::{Affine, Point, Shape};
+use kurbo::{Affine, BezPath, Point, Shape};
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
@@ -219,6 +219,10 @@ pub(crate) fn interpret_with_page_path<'a>(
     let mut next_do = 0_u64;
     let num_states = context.num_states();
     let mut font_dict_cache = FxHashMap::<Name<'a>, Dict<'a>>::default();
+    // Text clipping outlines belong to the current text object, not to the
+    // saved graphics state. Keep them local to this content invocation so a
+    // nested form or incomplete glyph program cannot affect its caller.
+    let mut text_clip = BezPath::new();
 
     context.save_state();
 
@@ -509,6 +513,7 @@ pub(crate) fn interpret_with_page_path<'a>(
                 device.begin_marked_content(bmc.0, None);
             }
             TypedInstruction::BeginText(_) => {
+                text_clip.truncate(0);
                 context.text_state_mut().text_matrix = Affine::IDENTITY;
                 context.text_state_mut().text_line_matrix = Affine::IDENTITY;
             }
@@ -525,15 +530,13 @@ pub(crate) fn interpret_with_page_path<'a>(
                 context.text_state_mut().text_matrix = m;
             }
             TypedInstruction::EndText(_) => {
-                let has_outline = context.text_state().clip_paths.segments().next().is_some();
-
-                if has_outline {
-                    let clip_path = context.ctm() * context.text_state().clip_paths.clone();
-
-                    context.push_clip_path(clip_path, FillRule::NonZero, device);
+                if text_clip.segments().next().is_some() {
+                    context.push_clip_path(
+                        std::mem::take(&mut text_clip),
+                        FillRule::NonZero,
+                        device,
+                    );
                 }
-
-                context.text_state_mut().clip_paths.truncate(0);
             }
             TypedInstruction::TextFont(t) => {
                 let name = t.0;
@@ -555,7 +558,7 @@ pub(crate) fn interpret_with_page_path<'a>(
                     context.text_state_mut().font = context.fallback_font();
                 }
 
-                text::show_text_string(context, device, resources, s.0);
+                text::show_text_string(context, device, resources, s.0, &mut text_clip);
             }
             TypedInstruction::ShowTexts(s) => {
                 if context.text_state().font.is_none() {
@@ -574,7 +577,7 @@ pub(crate) fn interpret_with_page_path<'a>(
                         _ => {}
                     }
                 }
-                text::show_glyph_run(context, device);
+                text::show_glyph_run(context, device, &mut text_clip);
             }
             TypedInstruction::HorizontalScaling(h) => {
                 context.text_state_mut().horizontal_scaling = h.0.as_f32();
@@ -597,7 +600,7 @@ pub(crate) fn interpret_with_page_path<'a>(
             }
             TypedInstruction::NextLineAndShowText(n) => {
                 text::next_line(context, 0.0, -context.text_state().leading as f64);
-                text::show_text_string(context, device, resources, n.0);
+                text::show_text_string(context, device, resources, n.0, &mut text_clip);
             }
             TypedInstruction::TextRenderingMode(r) => {
                 let mode = match r.0.as_i64() {
@@ -712,7 +715,7 @@ pub(crate) fn interpret_with_page_path<'a>(
                 context.text_state_mut().word_space = t.0.as_f32();
                 context.text_state_mut().char_space = t.1.as_f32();
                 text::next_line(context, 0.0, -context.text_state().leading as f64);
-                text::show_text_string(context, device, resources, t.2);
+                text::show_text_string(context, device, resources, t.2, &mut text_clip);
             }
             _ => {}
         }
