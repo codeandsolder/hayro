@@ -1,14 +1,14 @@
 use hayro_syntax::Pdf;
 use std::io::Write;
 
-pub fn stream(dictionary: &str, data: &[u8]) -> Vec<u8> {
+pub(super) fn stream(dictionary: &str, data: &[u8]) -> Vec<u8> {
     let mut bytes = format!("<< {dictionary} /Length {} >>\nstream\n", data.len()).into_bytes();
     bytes.extend(data);
     bytes.extend(b"\nendstream");
     bytes
 }
 
-pub fn pdf(objects: &[Vec<u8>]) -> Pdf {
+pub(super) fn pdf(objects: &[Vec<u8>]) -> Pdf {
     let mut bytes = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
