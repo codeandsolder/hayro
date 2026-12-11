@@ -30,6 +30,15 @@ impl<'a> Array<'a> {
         ArrayIter::new(self.data, &self.ctx)
     }
 
+    /// Resolve each syntactic array slot independently.
+    ///
+    /// An unresolved reference yields `None` for that slot rather than ending
+    /// the iteration, allowing consumers of positional arrays to preserve indices.
+    pub fn resolved_slots(&self) -> impl Iterator<Item = Option<Object<'a>>> + use<'a> {
+        let ctx = self.ctx.clone();
+        self.raw_iter().map(move |item| item.resolve(&ctx))
+    }
+
     /// Returns an iterator over the resolved objects of the array.
     #[allow(
         private_bounds,

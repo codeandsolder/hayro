@@ -11,6 +11,7 @@ use hayro_cmap::{BfString, CMap};
 use hayro_syntax::object::Array;
 use hayro_syntax::object::Dict;
 use hayro_syntax::object::Name;
+use hayro_syntax::object::Number;
 use hayro_syntax::object::Object;
 use hayro_syntax::object::Stream;
 use hayro_syntax::object::dict::keys::*;
@@ -345,24 +346,37 @@ pub(crate) enum Width {
 pub(crate) fn read_widths(dict: &Dict<'_>, descriptor: &Dict<'_>) -> Option<(Vec<Width>, f32)> {
     let mut widths = Vec::new();
 
-    let first_char = dict.get::<usize>(FIRST_CHAR);
-    let last_char = dict.get::<usize>(LAST_CHAR);
+    let first_char = dict.get::<Number>(FIRST_CHAR);
+    let last_char = dict.get::<Number>(LAST_CHAR);
     let widths_arr = dict.get::<Array<'_>>(WIDTHS);
-    let missing_width = descriptor.get::<f32>(MISSING_WIDTH).unwrap_or(0.0);
+    let missing_width = descriptor
+        .get::<f32>(MISSING_WIDTH)
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
 
     if let (Some(fc), Some(lc), Some(w)) = (first_char, last_char, widths_arr) {
-        let iter = w.iter::<f32>().take(lc.checked_sub(fc)?.checked_add(1)?);
-
-        for _ in 0..fc {
-            widths.push(Width::Missing);
+        let fc = fc.as_integer()?;
+        let lc = lc.as_integer()?;
+        if fc < 0 || fc > lc {
+            return None;
         }
 
-        for w in iter {
-            widths.push(Width::Value(w));
-        }
-
-        while widths.len() <= (u8::MAX as usize) + 1 {
-            widths.push(Width::Missing);
+        // Simple fonts have precisely 256 possible character codes.
+        // Clip the declared range before allocating or walking the array.
+        widths.resize(256, Width::Missing);
+        if fc <= i64::from(u8::MAX) {
+            let last = lc.min(i64::from(u8::MAX)) as usize;
+            for (slot, object) in widths[fc as usize..=last]
+                .iter_mut()
+                .zip(w.resolved_slots())
+            {
+                if let Some(Object::Number(number)) = object {
+                    let value = number.as_f32();
+                    if value.is_finite() {
+                        *slot = Width::Value(value);
+                    }
+                }
+            }
         }
     }
 
@@ -387,22 +401,20 @@ pub(crate) fn read_encoding(dict: &Dict<'_>) -> (Encoding, FxHashMap<u8, String>
 
     if let Some(encoding_dict) = dict.get::<Dict<'_>>(ENCODING) {
         if let Some(differences) = encoding_dict.get::<Array<'_>>(DIFFERENCES) {
-            let entries = differences.iter::<Object<'_>>();
+            let mut code: Option<u8> = None;
 
-            let mut code = 0_i64;
-
-            for obj in entries {
+            for obj in differences.resolved_slots() {
                 match obj {
-                    Object::Number(num) => {
-                        code = num.as_i64();
+                    Some(Object::Number(num)) => {
+                        code = num.as_integer().and_then(|code| u8::try_from(code).ok());
                     }
-                    Object::Name(name) => {
-                        if let Ok(code) = code.try_into() {
-                            map.insert(code, name.as_str().to_string());
+                    Some(Object::Name(name)) => {
+                        if let Some(current) = code {
+                            map.insert(current, name.as_str().to_string());
+                            code = current.checked_add(1);
                         }
-                        code += 1;
                     }
-                    _ => {}
+                    _ => code = None,
                 }
             }
         }
