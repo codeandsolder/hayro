@@ -2135,7 +2135,7 @@ checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
 [[package]]
 name = "zlib-rs"
 version = "0.6.8"
-source = "git+https://github.com/codeandsolder/zlib-rs-fast?rev=0ecc6ba11666060947214ec9c0211f16b262e52a#0ecc6ba11666060947214ec9c0211f16b262e52a"
+source = "git+https://github.com/codeandsolder/zlib-rs-fast?rev=03a5c3ce4046c96d23d1f3f45189d9422d3b1e3d#03a5c3ce4046c96d23d1f3f45189d9422d3b1e3d"
 
 [[package]]
 name = "zmij"
