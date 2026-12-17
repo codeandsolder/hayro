@@ -1,6 +1,6 @@
 {
   "source": "LaurenzV/hayro:main",
-  "lastAttempt": 1797381791149,
+  "lastAttempt": 1797506081026,
   "observations": [
     {
       "sha": "6570c3c23112f22bbe313fb51b490cb62c7f741a",
@@ -20,7 +20,7 @@
     }
   ],
   "attemptRun": {
-    "id": 49685998187,
+    "id": 50039854014,
     "attempt": 1
   }
 }
