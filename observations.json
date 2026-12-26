@@ -1,11 +1,7 @@
 {
   "source": "LaurenzV/hayro:main",
-  "lastAttempt": 1798283710667,
+  "lastAttempt": 1798283713071,
   "observations": [
-    {
-      "sha": "6010815a62ca0d6a83ab0ee6ca20d556ea4961c9",
-      "firstObserved": 1797855513208
-    },
     {
       "sha": "748247bd542fca5cb6b9106ec1d91178933665c7",
       "firstObserved": 1797940985812
@@ -21,6 +17,10 @@
     {
       "sha": "2d9c177825d003671e0dbb2f3cca852ebd91b320",
       "firstObserved": 1798199191533
+    },
+    {
+      "sha": "e189820e21fb499d20fd61977a6ed9099263a3cf",
+      "firstObserved": 1798283713071
     }
   ],
   "attemptRun": {
